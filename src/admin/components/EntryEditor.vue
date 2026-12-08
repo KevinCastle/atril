@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import type { Collection } from '../../shared/config.ts'
 import { validate } from '../../shared/validate.ts'
@@ -35,6 +35,7 @@ function accept(next: AdminEntry) {
 
 function fail(e: unknown, fallback: string) {
   if (e instanceof ApiError && e.body.problems) showErrors.value = true
+  if (e instanceof ApiError && e.status === 401) return // el aviso lo da la redirección al login
   toast(e instanceof ApiError ? e.message : fallback, 'error')
 }
 
@@ -148,8 +149,54 @@ async function restore(rev: Revision) {
 
 // --- Protección contra perder cambios -----------------------------------------
 
-onBeforeRouteLeave(() => {
+// Copia en el navegador de lo no guardado: sobrevive a una sesión vencida, una pestaña cerrada o un corte.
+const backupKey = `atril:sin-guardar:${entry.value.id}`
+interface Backup {
+  data: Record<string, unknown>
+  slug: string
+  version: number
+}
+
+function readBackup(): Backup | null {
+  try {
+    return JSON.parse(localStorage.getItem(backupKey) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+let backupTimer: ReturnType<typeof setTimeout> | undefined
+watch([form, slug, dirty], () => {
+  clearTimeout(backupTimer)
+  if (!dirty.value) return localStorage.removeItem(backupKey)
+  backupTimer = setTimeout(() => {
+    const b: Backup = { data: form.value, slug: slug.value, version: entry.value.version }
+    localStorage.setItem(backupKey, JSON.stringify(b))
+  }, 400)
+}, { deep: true })
+
+// Solo se recupera si nadie guardó encima mientras tanto; si no, pisaría trabajo ajeno.
+const backup = readBackup()
+if (backup?.version === entry.value.version && JSON.stringify(backup.data) !== baseline.value) {
+  form.value = backup.data
+  slug.value = backup.slug
+  onMounted(() => toast('Recuperamos cambios que no alcanzaste a guardar. Revísalos y guarda.'))
+} else if (backup) {
+  localStorage.removeItem(backupKey)
+}
+
+// "Nuevo" crea la entrada al tiro; si se sale sin haberla guardado nunca, no debe quedar un "Sin título".
+const neverSaved = () => props.collection.type === 'list' && entry.value.version === 1 && !entry.value.publishedAt
+
+onBeforeRouteLeave(async () => {
+  // Si la sesión venció, se sale sin preguntar: los cambios quedan en la copia del navegador.
+  if (!session.user) return
   if (dirty.value && !confirm('Tienes cambios sin guardar. ¿Salir de todos modos?')) return false
+  if (neverSaved()) {
+    clearTimeout(backupTimer)
+    localStorage.removeItem(backupKey)
+    await api.del(`/entries/${entry.value.id}`).catch(() => {})
+  }
 })
 const beforeUnload = (e: BeforeUnloadEvent) => {
   if (dirty.value) e.preventDefault()

@@ -21,12 +21,7 @@ function randomToken(): string {
 
 const isLocal = (c: Context) => new URL(c.req.url).hostname === 'localhost'
 
-export async function startSession(c: Context<AppEnv>, userId: string) {
-  const token = randomToken()
-  const expires = new Date(Date.now() + SESSION_DAYS * 864e5)
-  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)')
-    .bind(await sha256(token), userId, expires.toISOString())
-    .run()
+function setSessionCookie(c: Context<AppEnv>, token: string, expires: Date) {
   setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: !isLocal(c),
@@ -34,6 +29,15 @@ export async function startSession(c: Context<AppEnv>, userId: string) {
     path: '/',
     expires,
   })
+}
+
+export async function startSession(c: Context<AppEnv>, userId: string) {
+  const token = randomToken()
+  const expires = new Date(Date.now() + SESSION_DAYS * 864e5)
+  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)')
+    .bind(await sha256(token), userId, expires.toISOString())
+    .run()
+  setSessionCookie(c, token, expires)
 }
 
 export async function endSession(c: Context<AppEnv>) {
@@ -54,16 +58,26 @@ export async function endOtherSessions(c: Context<AppEnv>, userId: string) {
 export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = getCookie(c, COOKIE)
   if (!token) return c.json({ error: 'Tu sesión terminó. Vuelve a entrar.' }, 401)
-  const user = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+  const sessionId = await sha256(token)
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`,
   )
-    .bind(await sha256(token), new Date().toISOString())
-    .first<User>()
-  if (!user) {
+    .bind(sessionId, new Date().toISOString())
+    .first<User & { expires_at: string }>()
+  if (!row) {
     deleteCookie(c, COOKIE, { path: '/' })
     return c.json({ error: 'Tu sesión terminó. Vuelve a entrar.' }, 401)
   }
+  // La sesión se renueva con el uso, a lo más una vez al día para no escribir en cada petición.
+  if (Date.parse(row.expires_at) < Date.now() + (SESSION_DAYS - 1) * 864e5) {
+    const expires = new Date(Date.now() + SESSION_DAYS * 864e5)
+    await c.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?')
+      .bind(expires.toISOString(), sessionId)
+      .run()
+    setSessionCookie(c, token, expires)
+  }
+  const { expires_at: _, ...user } = row
   c.set('user', user)
   await next()
 }

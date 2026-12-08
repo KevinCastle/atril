@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import { setUnauthorizedHandler } from './api.ts'
-import { clearSession, loadSession, session } from './store.ts'
+import { clearSession, loadSession, session, toast } from './store.ts'
 import './styles.css'
 
 const router = createRouter({
@@ -26,6 +26,7 @@ router.beforeEach(async (to) => {
 setUnauthorizedHandler(() => {
   if (!session.user) return
   clearSession()
+  toast('Tu sesión terminó. Vuelve a entrar: lo que no alcanzaste a guardar sigue aquí.', 'error')
   router.push({ name: 'login', query: { r: router.currentRoute.value.fullPath } })
 })
 

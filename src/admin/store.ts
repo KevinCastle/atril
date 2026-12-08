@@ -39,6 +39,8 @@ export const toasts = reactive<Toast[]>([])
 let seq = 0
 export function toast(text: string, kind: Toast['kind'] = 'ok') {
   const t = { id: ++seq, kind, text }
+  // Un aviso de éxito deja obsoletos los errores anteriores.
+  if (kind === 'ok') toasts.splice(0, toasts.length, ...toasts.filter((x) => x.kind === 'ok'))
   toasts.push(t)
   if (toasts.length > 3) toasts.shift()
   setTimeout(() => {

@@ -51,7 +51,7 @@ export default defineConfig({
       label: 'Servicios',
       singular: 'servicio',
       titleField: 'nombre',
-      description: 'Lo que ofreces. Arrástralos para cambiar el orden en el sitio.',
+      description: 'Lo que ofreces.',
       fields: {
         nombre: f.text({ label: 'Nombre del servicio', required: true, max: 60 }),
         resumen: f.textarea({ label: 'Resumen', help: 'Se muestra en la tarjeta.', max: 160 }),

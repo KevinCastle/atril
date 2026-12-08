@@ -260,8 +260,23 @@ async function loadEntry(c: Context<AppEnv>, entryId: string) {
   return row && collection ? { row, collection } : null
 }
 
+/**
+ * Entradas creadas con "Nuevo" que nunca se guardaron ni publicaron. El panel las borra al salir;
+ * esto recoge las que quedaron si se cerró la pestaña. Un día de margen por si alguien sigue escribiendo.
+ */
+async function deleteAbandoned(db: D1Database) {
+  await db
+    .prepare(
+      `DELETE FROM entries WHERE version = 1 AND published IS NULL AND first_published_at IS NULL
+       AND slug <> ? AND created_at < ?`,
+    )
+    .bind(SINGLE_SLUG, new Date(Date.now() - 864e5).toISOString())
+    .run()
+}
+
 /** Resumen para la página de inicio del panel. */
 admin.get('/overview', async (c) => {
+  await deleteAbandoned(c.env.DB)
   const { results } = await c.env.DB.prepare(
     'SELECT collection, draft, published, updated_at FROM entries',
   ).all<Pick<EntryRow, 'collection' | 'draft' | 'published' | 'updated_at'>>()
@@ -300,6 +315,7 @@ admin.get('/collections/:name', async (c) => {
     return c.json({ entry: toAdminEntry(row!, collection) })
   }
 
+  await deleteAbandoned(c.env.DB)
   const { results } = await c.env.DB.prepare(
     'SELECT * FROM entries WHERE collection = ? ORDER BY position, created_at',
   )
