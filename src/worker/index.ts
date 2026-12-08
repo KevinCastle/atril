@@ -3,7 +3,7 @@ import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 import { FilterXSS } from 'xss'
 import config from '../../atril.config.ts'
-import type { Collection } from '../shared/config.ts'
+import { TRASH_DAYS, type Collection } from '../shared/config.ts'
 import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from '../shared/password.ts'
 import { emptyData, normalize, slugify, validate } from '../shared/validate.ts'
 import {
@@ -145,6 +145,21 @@ function toPublicEntry(row: EntryRow, preview: boolean, origin: string) {
   }
 }
 
+/**
+ * Direcciones antiguas de entradas publicadas, para que el sitio arme sus redirecciones 301
+ * (por ejemplo, el archivo _redirects de Cloudflare Pages o Netlify).
+ */
+pub.get('/content/_redirects', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.collection, r.from_slug AS "from", e.slug AS "to" FROM redirects r
+     JOIN entries e ON e.id = r.entry_id
+     WHERE e.published IS NOT NULL AND e.deleted_at IS NULL
+     ORDER BY r.collection, r.from_slug`,
+  ).all<{ collection: string; from: string; to: string }>()
+  c.header('Cache-Control', 'public, max-age=0, must-revalidate')
+  return c.json(results)
+})
+
 pub.get('/content/:collection/:slug?', async (c) => {
   const name = c.req.param('collection')
   const collection = collectionOf(name)
@@ -152,7 +167,7 @@ pub.get('/content/:collection/:slug?', async (c) => {
 
   const secret = c.env.PREVIEW_SECRET
   const preview = Boolean(secret) && c.req.query('preview') === secret
-  const visible = preview ? '' : 'AND published IS NOT NULL'
+  const visible = `AND deleted_at IS NULL ${preview ? '' : 'AND published IS NOT NULL'}`
   const origin = new URL(c.req.url).origin
   c.header('Cache-Control', preview ? 'no-store' : 'public, max-age=0, must-revalidate')
 
@@ -163,8 +178,19 @@ pub.get('/content/:collection/:slug?', async (c) => {
     )
       .bind(name, slug)
       .first<EntryRow>()
-    if (!row) return c.json({ error: 'No encontrado' }, 404)
-    return c.json(toPublicEntry(row, preview, origin))
+    if (row) return c.json(toPublicEntry(row, preview, origin))
+
+    // ¿Es una dirección antigua? Se redirige a la actual, conservando ?preview.
+    const moved = await c.env.DB.prepare(
+      `SELECT e.slug FROM redirects r JOIN entries e ON e.id = r.entry_id
+       WHERE r.collection = ? AND r.from_slug = ? ${visible.replaceAll('AND ', 'AND e.')}`,
+    )
+      .bind(name, slug)
+      .first<{ slug: string }>()
+    if (!moved) return c.json({ error: 'No encontrado' }, 404)
+    const target = new URL(c.req.url)
+    target.pathname = `/api/content/${encodeURIComponent(name)}/${encodeURIComponent(moved.slug)}`
+    return c.redirect(target.toString(), 301)
   }
 
   const { results } = await c.env.DB.prepare(
@@ -255,30 +281,38 @@ admin.post('/password', async (c) => {
 // --- Contenido --------------------------------------------------------------
 
 async function loadEntry(c: Context<AppEnv>, entryId: string) {
-  const row = await c.env.DB.prepare('SELECT * FROM entries WHERE id = ?').bind(entryId).first<EntryRow>()
+  const row = await c.env.DB.prepare('SELECT * FROM entries WHERE id = ? AND deleted_at IS NULL')
+    .bind(entryId)
+    .first<EntryRow>()
   const collection = row ? collectionOf(row.collection) : undefined
   return row && collection ? { row, collection } : null
 }
 
 /**
- * Entradas creadas con "Nuevo" que nunca se guardaron ni publicaron. El panel las borra al salir;
- * esto recoge las que quedaron si se cerró la pestaña. Un día de margen por si alguien sigue escribiendo.
+ * Borra de verdad lo que ya no sirve:
+ * - Entradas creadas con "Nuevo" que nunca se guardaron ni publicaron. El panel las borra al salir;
+ *   esto recoge las que quedaron si se cerró la pestaña. Un día de margen por si alguien sigue escribiendo.
+ * - Lo que lleva más de TRASH_DAYS en la papelera.
  */
-async function deleteAbandoned(db: D1Database) {
-  await db
-    .prepare(
-      `DELETE FROM entries WHERE version = 1 AND published IS NULL AND first_published_at IS NULL
-       AND slug <> ? AND created_at < ?`,
-    )
-    .bind(SINGLE_SLUG, new Date(Date.now() - 864e5).toISOString())
-    .run()
+async function cleanup(db: D1Database) {
+  await db.batch([
+    db
+      .prepare(
+        `DELETE FROM entries WHERE version = 1 AND published IS NULL AND first_published_at IS NULL
+         AND slug <> ? AND created_at < ?`,
+      )
+      .bind(SINGLE_SLUG, new Date(Date.now() - 864e5).toISOString()),
+    db
+      .prepare('DELETE FROM entries WHERE deleted_at < ?')
+      .bind(new Date(Date.now() - TRASH_DAYS * 864e5).toISOString()),
+  ])
 }
 
 /** Resumen para la página de inicio del panel. */
 admin.get('/overview', async (c) => {
-  await deleteAbandoned(c.env.DB)
+  await cleanup(c.env.DB)
   const { results } = await c.env.DB.prepare(
-    'SELECT collection, draft, published, updated_at FROM entries',
+    'SELECT collection, draft, published, updated_at FROM entries WHERE deleted_at IS NULL',
   ).all<Pick<EntryRow, 'collection' | 'draft' | 'published' | 'updated_at'>>()
   const summary: Record<string, { total: number; pending: number; updatedAt: string | null }> = {}
   for (const name of Object.keys(config.collections))
@@ -315,31 +349,42 @@ admin.get('/collections/:name', async (c) => {
     return c.json({ entry: toAdminEntry(row!, collection) })
   }
 
-  await deleteAbandoned(c.env.DB)
+  await cleanup(c.env.DB)
   const { results } = await c.env.DB.prepare(
     'SELECT * FROM entries WHERE collection = ? ORDER BY position, created_at',
   )
     .bind(name)
     .all<EntryRow>()
+  const titleOf = (r: EntryRow) =>
+    String(JSON.parse(r.draft)[collection.titleField] ?? '') || 'Sin título'
   return c.json({
-    items: results.map((r) => {
-      const draft = JSON.parse(r.draft)
-      return {
+    items: results
+      .filter((r) => !r.deleted_at)
+      .map((r) => ({ id: r.id, slug: r.slug, title: titleOf(r), status: statusOf(r), updatedAt: r.updated_at })),
+    trash: results
+      .filter((r) => r.deleted_at)
+      .sort((a, b) => b.deleted_at!.localeCompare(a.deleted_at!))
+      .map((r) => ({
         id: r.id,
-        slug: r.slug,
-        title: String(draft[collection.titleField] ?? '') || 'Sin título',
-        status: statusOf(r),
-        updatedAt: r.updated_at,
-      }
-    }),
+        title: titleOf(r),
+        deletedAt: r.deleted_at,
+        purgeAt: new Date(Date.parse(r.deleted_at!) + TRASH_DAYS * 864e5).toISOString(),
+      })),
   })
 })
 
+/**
+ * Un slug libre en la colección. Cuentan como ocupados los de otras entradas (también las de la
+ * papelera) y las direcciones antiguas de otras entradas, para no robarles sus enlaces viejos.
+ */
 async function uniqueSlug(db: D1Database, collection: string, base: string, exceptId = '') {
   let slug = base
   for (let n = 2; ; n++) {
     const taken = await db
-      .prepare('SELECT 1 FROM entries WHERE collection = ? AND slug = ? AND id <> ?')
+      .prepare(
+        `SELECT 1 FROM entries WHERE collection = ?1 AND slug = ?2 AND id <> ?3
+         UNION ALL SELECT 1 FROM redirects WHERE collection = ?1 AND from_slug = ?2 AND entry_id <> ?3`,
+      )
       .bind(collection, slug, exceptId)
       .first()
     if (!taken) return slug
@@ -411,6 +456,22 @@ admin.put('/entries/:id', async (c) => {
     .run()
   if (!res.meta.changes) return c.json(CONFLICT, 409)
 
+  if (slug !== row.slug) {
+    const db = c.env.DB
+    await db.batch([
+      // Volver a una dirección antigua propia: deja de ser redirección.
+      db.prepare('DELETE FROM redirects WHERE collection = ? AND from_slug = ?').bind(row.collection, slug),
+      // Si ya se publicó alguna vez, alguien puede tener el enlace viejo.
+      ...(row.first_published_at
+        ? [
+            db.prepare(
+              'INSERT OR REPLACE INTO redirects (collection, from_slug, entry_id) VALUES (?, ?, ?)',
+            ).bind(row.collection, row.slug, row.id),
+          ]
+        : []),
+    ])
+  }
+
   await addRevision(c.env, row.id, 'save', draft, user.id)
   const fresh = await loadEntry(c, row.id)
   return c.json({ entry: toAdminEntry(fresh!.row, collection) })
@@ -464,9 +525,27 @@ admin.delete('/entries/:id', async (c) => {
   if (!loaded) return c.json({ ok: true })
   if (loaded.collection.type === 'single')
     return c.json({ error: 'Esta página no se puede eliminar.' }, 400)
-  await c.env.DB.prepare('DELETE FROM entries WHERE id = ?').bind(loaded.row.id).run()
-  if (loaded.row.published !== null) notifySite(c)
+  const { row } = loaded
+  if (row.version === 1 && row.first_published_at === null) {
+    // Creada con "Nuevo" y nunca guardada: no hay nada que recuperar.
+    await c.env.DB.prepare('DELETE FROM entries WHERE id = ?').bind(row.id).run()
+    return c.json({ ok: true })
+  }
+  // A la papelera; se borra de verdad a los TRASH_DAYS días (ver cleanup).
+  await c.env.DB.prepare('UPDATE entries SET deleted_at = ? WHERE id = ?').bind(now(), row.id).run()
+  if (row.published !== null) notifySite(c)
   return c.json({ ok: true })
+})
+
+/** Sacar de la papelera: vuelve tal como estaba, publicada o no. */
+admin.post('/entries/:id/recover', async (c) => {
+  const row = await c.env.DB.prepare('SELECT * FROM entries WHERE id = ? AND deleted_at IS NOT NULL')
+    .bind(c.req.param('id'))
+    .first<EntryRow>()
+  if (!row) return c.json({ error: 'Ya no está en la papelera.' }, 404)
+  await c.env.DB.prepare('UPDATE entries SET deleted_at = NULL WHERE id = ?').bind(row.id).run()
+  if (row.published !== null) notifySite(c)
+  return c.json({ ok: true, published: row.published !== null })
 })
 
 admin.post('/collections/:name/order', async (c) => {
@@ -489,13 +568,13 @@ admin.post('/collections/:name/order', async (c) => {
 
 admin.get('/entries/:id/revisions', async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.action, r.created_at AS createdAt, u.name AS userName
+    `SELECT r.id, r.action, r.data, r.created_at AS createdAt, u.name AS userName
      FROM revisions r LEFT JOIN users u ON u.id = r.user_id
      WHERE r.entry_id = ? ORDER BY r.created_at DESC`,
   )
     .bind(c.req.param('id'))
-    .all()
-  return c.json({ revisions: results })
+    .all<{ data: string }>()
+  return c.json({ revisions: results.map((r) => ({ ...r, data: JSON.parse(r.data) })) })
 })
 
 admin.post('/entries/:id/restore', async (c) => {

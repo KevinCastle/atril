@@ -36,4 +36,5 @@ export interface EntryRow {
   published_at: string | null
   first_published_at: string | null
   updated_by: string | null
+  deleted_at: string | null
 }

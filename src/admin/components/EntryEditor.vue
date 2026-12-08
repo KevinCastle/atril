@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import type { Collection } from '../../shared/config.ts'
-import { validate } from '../../shared/validate.ts'
+import { emptyData, validate } from '../../shared/validate.ts'
+import { changes } from '../diff.ts'
 import { api, ApiError, type AdminEntry, type Revision } from '../api.ts'
 import { session, timeAgo, toast } from '../store.ts'
 import FieldInput from './FieldInput.vue'
@@ -114,6 +115,12 @@ defineExpose({ discard })
 
 const historyOpen = ref(false)
 const revisions = ref<Revision[]>([])
+// Cada versión contra la anterior (la lista viene de la más nueva a la más vieja).
+const revisionChanges = computed(() =>
+  revisions.value.map((r, i) =>
+    changes(props.collection.fields, revisions.value[i + 1]?.data ?? emptyData(props.collection.fields), r.data),
+  ),
+)
 const actionLabel: Record<Revision['action'], string> = {
   save: 'Guardado',
   publish: 'Publicado',
@@ -303,9 +310,19 @@ onBeforeUnmount(() => {
         <p class="muted small">Puedes volver a cualquier versión. Se restaura como borrador.</p>
         <ul class="history">
           <li v-for="(r, i) in revisions" :key="r.id">
-            <div>
-              <strong>{{ actionLabel[r.action] }}</strong>
-              <span class="muted small"> · {{ r.userName ?? 'Alguien' }} · {{ timeAgo(r.createdAt) }}</span>
+            <div class="history-main">
+              <div>
+                <strong>{{ actionLabel[r.action] }}</strong>
+                <span class="muted small"> · {{ r.userName ?? 'Alguien' }} · {{ timeAgo(r.createdAt) }}</span>
+              </div>
+              <ul v-if="revisionChanges[i].length" class="changes small">
+                <li v-for="ch in revisionChanges[i].slice(0, 4)" :key="ch.label">
+                  <span class="change-label">{{ ch.label }}:</span>
+                  <span class="change-before">{{ ch.before }}</span> → {{ ch.after }}
+                </li>
+                <li v-if="revisionChanges[i].length > 4" class="muted">y {{ revisionChanges[i].length - 4 }} más</li>
+              </ul>
+              <p v-else-if="r.action === 'save'" class="changes small">Sin cambios en el contenido (por ejemplo, solo la dirección).</p>
             </div>
             <button v-if="i > 0 || dirty" class="btn small" :disabled="!!busy" @click="restore(r)">Volver a esta</button>
             <span v-else class="muted small">Actual</span>

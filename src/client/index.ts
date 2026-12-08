@@ -10,9 +10,9 @@
  *   const servicios = await cms.list('servicios')      // Entry<…>[] en el orden del panel
  *   const uno = await cms.entry('servicios', 'riego')  // Entry<…> | null
  */
-import type { AtrilConfig, Content, Entry } from '../shared/config.ts'
+import type { AtrilConfig, Content, Entry, Redirect } from '../shared/config.ts'
 
-export type { Content, Entry, ImageValue } from '../shared/config.ts'
+export type { Content, Entry, ImageValue, Redirect } from '../shared/config.ts'
 
 type CollectionsOf<C extends AtrilConfig, T extends 'single' | 'list'> = {
   [K in keyof C['collections']]: C['collections'][K]['type'] extends T ? K : never
@@ -68,8 +68,14 @@ export function createClient<C extends AtrilConfig>(options: ClientOptions) {
     list: async <K extends CollectionsOf<C, 'list'>>(collection: K) =>
       (await request<Entry<Content<C, K>>[]>(encodeURIComponent(collection))) ?? [],
 
-    /** Una entrada por su slug. null si no existe o no está publicada. */
+    /**
+     * Una entrada por su slug. null si no existe o no está publicada. Si el slug es una dirección
+     * antigua, devuelve la entrada con su slug actual: compáralo para redirigir con 301.
+     */
     entry: <K extends CollectionsOf<C, 'list'>>(collection: K, slug: string) =>
       request<Entry<Content<C, K>>>(`${encodeURIComponent(collection)}/${encodeURIComponent(slug)}`),
+
+    /** Direcciones antiguas de entradas publicadas, para generar redirecciones 301 al compilar. */
+    redirects: async () => (await request<Redirect[]>('_redirects')) ?? [],
   }
 }

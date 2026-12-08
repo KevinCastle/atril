@@ -154,6 +154,9 @@ export function defineConfig<const C extends AtrilConfig>(config: C): C {
   return config
 }
 
+/** Días que lo eliminado pasa en la papelera antes de borrarse para siempre. */
+export const TRASH_DAYS = 30
+
 // ---------------------------------------------------------------------------
 // Tipos del contenido que recibe el sitio
 // ---------------------------------------------------------------------------
@@ -190,6 +193,13 @@ export interface Entry<D> {
   data: D
   publishedAt: string | null
   updatedAt: string
+}
+
+/** Dirección antigua de una entrada publicada: `/servicios/from` debe ir a `/servicios/to`. */
+export interface Redirect {
+  collection: string
+  from: string
+  to: string
 }
 
 /** Contenido de una colección: `Content<typeof config, 'servicios'>`. */

@@ -19,29 +19,6 @@ chico entra holgado en el plan gratuito.
                               D1 (SQL)
 ```
 
-## Qué tomamos de Hollware y qué no
-
-[Hollware](https://github.com/hollware/hollware) resuelve un problema más grande: que agentes de IA
-escriban y publiquen por MCP, con contratos de calidad, revisiones, roles, multi-sitio,
-multi-idioma, búsqueda semántica y analítica (11 paquetes, 40 migraciones). Atril se queda con
-las ideas que sirven para *una persona no técnica editando su sitio* y descarta el resto.
-
-| Idea de Hollware | En Atril |
-|---|---|
-| Esquema por colección que valida cada escritura | ✅ Definido en `atril.config.ts`, con tipos inferidos para el sitio |
-| Un error impide publicar, no guardar | ✅ Los borradores se guardan incompletos; publicar exige lo obligatorio |
-| Errores con instrucción de cómo arreglarlos | ✅ Mensajes en español simple, junto al campo |
-| Historial append-only | ✅ Simplificado: últimas 50 versiones por entrada, restaurables |
-| Conflicto en vez de pisar trabajo ajeno | ✅ Control de versión optimista (409 con mensaje claro) |
-| Borrador separado de lo publicado | ✅ Dos columnas: `draft` y `published` |
-| Aviso al sitio al publicar | ✅ Deploy hook (Pages, Vercel, Netlify) |
-| Todo en Cloudflare, en tu cuenta | ✅ Worker + D1 + R2 |
-| Markdown como fuente de verdad | ❌ JSON. Una persona no técnica no escribe Markdown; los formularios sí |
-| Agentes por MCP, OAuth, tokens con scopes | ❌ Fuera. Se puede agregar después sobre la misma API |
-| Passkeys / Google / Microsoft | ❌ Correo + contraseña (PBKDF2), con freno a fuerza bruta |
-| Roles, invitaciones, revisión de diffs | ❌ Todas las personas del panel pueden publicar |
-| Multi-idioma, multi-sitio, búsqueda, analítica | ❌ Un despliegue por sitio |
-
 ## Puesta en marcha (local)
 
 Requisitos: Node 22.18+ y pnpm.
@@ -118,6 +95,8 @@ API pública, solo lo publicado:
 GET /api/content/portada              → { slug, data, publishedAt, updatedAt }
 GET /api/content/servicios            → [ { slug, data, … }, … ]   (en el orden del panel)
 GET /api/content/servicios/riego      → { slug, data, … }  ó 404
+GET /api/content/servicios/viejo      → 301 a la dirección actual, si el slug cambió tras publicar
+GET /api/content/_redirects           → [ { collection, from, to }, … ]   (para generar 301 en el sitio)
 ```
 
 O con el cliente tipado (`src/client`), que infiere los tipos del esquema:
@@ -140,9 +119,11 @@ Ejemplos con Astro y Nuxt en [`examples/astro.md`](examples/astro.md).
 - Estados claros: *Borrador · no visible*, *Publicado*, *Cambios sin publicar*.
 - Las fotos se achican en el navegador antes de subirlas (máx. 2400 px, WebP), así que una foto
   de 10 MB del celular queda en ~300 KB. Galería para reutilizar imágenes. Pide describir cada
-  imagen (texto alternativo) antes de publicar.
-- Historial con "Volver a esta versión".
-- Aviso al salir con cambios sin guardar; `Ctrl/Cmd + S` guarda.
+  imagen (texto alternativo) antes de publicar. En las galerías se eligen varias fotos a la vez.
+- Historial que muestra qué cambió en cada versión, con "Volver a esta".
+- Papelera: lo eliminado se recupera durante 30 días.
+- Aviso al salir con cambios sin guardar; `Ctrl/Cmd + S` guarda. Lo no guardado queda copiado en
+  el navegador, así que una sesión vencida o una pestaña cerrada no lo pierden.
 - Funciona en el celular (barra fija de Guardar / Publicar).
 
 ## Seguridad
@@ -178,3 +159,9 @@ src/admin/               Panel (Vue 3 + Tiptap), se sirve como assets del Worker
 src/client/              Cliente para el sitio, sin dependencias
 scripts/create-user.ts   Crear usuarios / resetear contraseñas
 ```
+
+## Basado en
+
+- [Hollware](https://github.com/hollware/hollware): el esquema que valida cada escritura, los
+  errores que impiden publicar pero no guardar, el historial restaurable y el control de versión
+  para no pisar trabajo ajeno.

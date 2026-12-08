@@ -76,6 +76,35 @@ const { data: portada } = await useAsyncData('portada', () => cms.get('portada')
 
 Con SSR no hace falta deploy hook: cada visita lee lo último publicado.
 
+## Enlaces viejos cuando cambia un slug
+
+Si alguien cambia la dirección de una entrada ya publicada (Opciones avanzadas → slug), Atril
+recuerda la anterior. Para que esos enlaces no den 404:
+
+**Astro (estático):** genera las redirecciones al compilar.
+
+```ts
+// astro.config.ts
+import { defineConfig } from 'astro/config'
+import { createClient } from './src/lib/atril/client'
+
+const cms = createClient({ url: process.env.ATRIL_URL! })
+const rutas: Record<string, string> = { servicios: '/servicios', proyectos: '/proyectos' }
+
+export default defineConfig({
+  redirects: Object.fromEntries(
+    (await cms.redirects()).map((r) => [`${rutas[r.collection]}/${r.from}`, `${rutas[r.collection]}/${r.to}`]),
+  ),
+})
+```
+
+**Nuxt (SSR):** `cms.entry()` con un slug antiguo devuelve la entrada con su slug nuevo.
+
+```ts
+const { data: s } = await useAsyncData(() => cms.entry('servicios', route.params.slug as string))
+if (s.value && s.value.slug !== route.params.slug) await navigateTo(`/servicios/${s.value.slug}`, { redirectCode: 301 })
+```
+
 ## Vista previa de borradores
 
 ```ts

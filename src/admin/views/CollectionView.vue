@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, type AdminEntry, type ListItem } from '../api.ts'
+import { TRASH_DAYS } from '../../shared/config.ts'
+import { api, ApiError, type AdminEntry, type ListItem, type TrashItem } from '../api.ts'
 import EntryEditor from '../components/EntryEditor.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { session, timeAgo, toast } from '../store.ts'
@@ -13,16 +14,33 @@ const collection = computed(() => session.collections[name.value])
 
 const entry = ref<AdminEntry | null>(null)
 const items = ref<ListItem[]>([])
+const trash = ref<TrashItem[]>([])
 const loading = ref(true)
 const creating = ref(false)
 
-onMounted(async () => {
-  if (!collection.value) return router.replace('/')
-  const res = await api.get<{ entry?: AdminEntry; items?: ListItem[] }>(`/collections/${name.value}`)
+async function load() {
+  const res = await api.get<{ entry?: AdminEntry; items?: ListItem[]; trash?: TrashItem[] }>(
+    `/collections/${name.value}`,
+  )
   entry.value = res.entry ?? null
   items.value = res.items ?? []
+  trash.value = res.trash ?? []
   loading.value = false
-})
+}
+
+onMounted(() => (collection.value ? load() : router.replace('/')))
+
+async function recover(item: TrashItem) {
+  try {
+    const res = await api.post<{ published: boolean }>(`/entries/${item.id}/recover`)
+    await load()
+    toast(res.published ? `"${item.title}" volvió y ya se ve otra vez en el sitio.` : `"${item.title}" volvió como borrador.`)
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : 'No se pudo recuperar.', 'error')
+  }
+}
+
+const daysLeft = (iso: string) => Math.max(1, Math.ceil((Date.parse(iso) - Date.now()) / 864e5))
 
 async function create() {
   creating.value = true
@@ -116,6 +134,20 @@ function onDrop(to: number) {
         </li>
       </ul>
       <p v-if="items.length > 1" class="muted small hint">El orden de esta lista es el orden en que aparecen en el sitio.</p>
+
+      <details v-if="trash.length" class="trash">
+        <summary>Papelera ({{ trash.length }})</summary>
+        <p class="muted small">Lo eliminado se guarda aquí {{ TRASH_DAYS }} días antes de borrarse para siempre.</p>
+        <ul class="rows card">
+          <li v-for="t in trash" :key="t.id" class="row">
+            <span class="row-main">
+              <span class="row-title">{{ t.title }}</span>
+              <span class="muted small">Eliminado {{ timeAgo(t.deletedAt) }} · se borra en {{ daysLeft(t.purgeAt) }} {{ daysLeft(t.purgeAt) === 1 ? 'día' : 'días' }}</span>
+            </span>
+            <button class="btn small" @click="recover(t)">Recuperar</button>
+          </li>
+        </ul>
+      </details>
     </template>
   </div>
 </template>

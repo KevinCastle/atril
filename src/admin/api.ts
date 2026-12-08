@@ -22,9 +22,17 @@ export interface ListItem {
   updatedAt: string
 }
 
+export interface TrashItem {
+  id: string
+  title: string
+  deletedAt: string
+  purgeAt: string
+}
+
 export interface Revision {
   id: string
   action: 'save' | 'publish' | 'unpublish' | 'restore'
+  data: Record<string, unknown>
   createdAt: string
   userName: string | null
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { TRASH_DAYS } from '../../shared/config.ts'
 import { api, ApiError, type AdminEntry } from '../api.ts'
 import EntryEditor from '../components/EntryEditor.vue'
 import { session, toast } from '../store.ts'
@@ -31,13 +32,13 @@ async function remove() {
   const c = collection.value
   if (!entry.value || c?.type !== 'list') return
   const ok = confirm(
-    `¿Eliminar "${title.value}"?\n\nSe borra del panel y del sitio. Esto no se puede deshacer.`,
+    `¿Eliminar "${title.value}"?\n\nDeja de verse en el sitio y pasa a la papelera, donde puedes recuperarlo durante ${TRASH_DAYS} días.`,
   )
   if (!ok) return
   try {
     await api.del(`/entries/${entry.value.id}`)
     editor.value?.discard()
-    toast('Eliminado')
+    toast('Movido a la papelera')
     router.push(`/c/${name.value}`)
   } catch (e) {
     toast(e instanceof ApiError ? e.message : 'No se pudo eliminar.', 'error')
