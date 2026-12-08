@@ -1,0 +1,4 @@
+# Copia este archivo a .dev.vars para desarrollo local.
+PREVIEW_SECRET=un-secreto-local
+# DEPLOY_HOOK_URL=
+# READ_TOKEN=

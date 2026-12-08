@@ -1,0 +1,33 @@
+{
+  "name": "atril",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build && concurrently -k \"vite build --watch\" \"wrangler dev\"",
+    "dev:admin": "vite",
+    "build": "vite build",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "db:migrate:local": "wrangler d1 migrations apply atril --local",
+    "db:migrate": "wrangler d1 migrations apply atril --remote",
+    "user:create": "node scripts/create-user.ts",
+    "deploy": "vite build && wrangler d1 migrations apply atril --remote && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^5.0.0",
+    "xss": "^1.0.17"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/vue-3": "^3.35.2",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "concurrently": "^10.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vue": "^3.5.47",
+    "vue-router": "^5.6.1",
+    "vue-tsc": "^3.4.1",
+    "wrangler": "^4.171.1"
+  }
+}

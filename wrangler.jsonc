@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "atril",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist/admin",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/media/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "atril",
+      // Reemplaza por el id que entrega `wrangler d1 create atril`
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "atril-media" }],
+  "vars": {
+    // Orígenes que pueden leer la API pública desde el navegador ("*" = cualquiera)
+    "ALLOWED_ORIGINS": "*"
+  }
+  // Secretos opcionales (wrangler secret put NOMBRE):
+  //   DEPLOY_HOOK_URL  → se llama al publicar, para reconstruir un sitio estático
+  //   PREVIEW_SECRET   → permite ver borradores con ?preview=<secreto>
+  //   READ_TOKEN       → exige "Authorization: Bearer <token>" en la API pública
+}
