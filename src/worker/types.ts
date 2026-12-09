@@ -2,6 +2,10 @@ export interface Env {
   DB: D1Database
   MEDIA: R2Bucket
   ASSETS: Fetcher
+  /** Donde el proveedor OAuth guarda clientes, permisos y tokens de los asistentes conectados. */
+  OAUTH_KV: KVNamespace
+  /** Lo inyecta el proveedor OAuth en cada petición (ver oauth.ts). */
+  OAUTH_PROVIDER?: unknown
   /** Deploy hook del sitio (Cloudflare Pages, Vercel, Netlify…). Opcional. */
   DEPLOY_HOOK_URL?: string
   /** Si está definido, la API pública exige `Authorization: Bearer <READ_TOKEN>`. */

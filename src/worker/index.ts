@@ -1,11 +1,9 @@
 import { Hono, type Context } from 'hono'
 import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
-import { FilterXSS } from 'xss'
 import config from '../../atril.config.ts'
-import { TRASH_DAYS, type Collection } from '../shared/config.ts'
-import { hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from '../shared/password.ts'
-import { emptyData, normalize, slugify, validate } from '../shared/validate.ts'
+import { MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from '../shared/password.ts'
+import { slugify } from '../shared/validate.ts'
 import {
   endOtherSessions,
   endSession,
@@ -14,10 +12,33 @@ import {
   startSession,
   tooManyFailures,
 } from './auth.ts'
-import type { AppEnv, EntryRow, Env } from './types.ts'
+import {
+  ContentError,
+  SINGLE_SLUG,
+  cleanup,
+  collectionOf,
+  createEntry,
+  id,
+  listEntries,
+  listMedia,
+  loadEntry,
+  notifySite,
+  now,
+  publishEntry,
+  restoreRevision,
+  saveDraft,
+  singleEntry,
+  statusOf,
+  toAdminEntry,
+  unpublishEntry,
+  type Actor,
+  type Ctx,
+} from './content.ts'
+import { mcpHandler } from './mcp.ts'
+import { authorize, oauthProvider } from './oauth.ts'
+import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
+import type { AppEnv, Env, EntryRow } from './types.ts'
 
-const SINGLE_SLUG = '_'
-const MAX_REVISIONS = 50
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 const IMAGE_TYPES: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -27,76 +48,14 @@ const IMAGE_TYPES: Record<string, string> = {
   'image/gif': 'gif',
 }
 
-// HTML permitido en los campos de texto enriquecido.
-const sanitizer = new FilterXSS({
-  whiteList: {
-    p: [], br: [], hr: [], strong: [], b: [], em: [], i: [], u: [], s: [],
-    h2: [], h3: [], h4: [], ul: [], ol: [], li: [], blockquote: [], code: [], pre: [],
-    a: ['href', 'target', 'rel'],
-  },
-  stripIgnoreTag: true,
-  stripIgnoreTagBody: ['script', 'style'],
-})
-const sanitizeHtml = (html: string) => sanitizer.process(html)
+const ctxOf = (c: Context<AppEnv>): Ctx => ({ env: c.env, waitUntil: (p) => c.executionCtx.waitUntil(p) })
+const actorOf = (c: Context<AppEnv>): Actor => ({ userId: c.get('user').id })
 
-const collections: Record<string, Collection> = config.collections
-const collectionOf = (name: string): Collection | undefined =>
-  Object.hasOwn(collections, name) ? collections[name] : undefined
-
-const now = () => new Date().toISOString()
-const id = () => crypto.randomUUID()
-
-function statusOf(row: Pick<EntryRow, 'draft' | 'published'>) {
-  if (row.published === null) return 'draft' as const
-  return row.published === row.draft ? ('published' as const) : ('changed' as const)
-}
-
-function toAdminEntry(row: EntryRow, collection: Collection) {
-  const draft = JSON.parse(row.draft)
-  return {
-    id: row.id,
-    collection: row.collection,
-    slug: row.slug,
-    data: draft,
-    version: row.version,
-    status: statusOf(row),
-    problems: validate(collection.fields, draft),
-    updatedAt: row.updated_at,
-    publishedAt: row.published_at,
-  }
-}
-
-/** Avisa al sitio para que se reconstruya (sitios estáticos). */
-function notifySite(c: Context<AppEnv>) {
-  const hook = c.env.DEPLOY_HOOK_URL
-  if (!hook) return
-  c.executionCtx.waitUntil(
-    fetch(hook, { method: 'POST' }).catch((err) => console.error('deploy hook falló', err)),
-  )
-}
-
-async function addRevision(
-  env: Env,
-  entryId: string,
-  action: 'save' | 'publish' | 'unpublish' | 'restore',
-  data: string,
-  userId: string,
-) {
-  await env.DB.batch([
-    env.DB.prepare(
-      'INSERT INTO revisions (id, entry_id, action, data, user_id) VALUES (?, ?, ?, ?, ?)',
-    ).bind(id(), entryId, action, data, userId),
-    env.DB.prepare(
-      `DELETE FROM revisions WHERE entry_id = ?1 AND id NOT IN (
-         SELECT id FROM revisions WHERE entry_id = ?1 ORDER BY created_at DESC LIMIT ?2)`,
-    ).bind(entryId, MAX_REVISIONS),
-  ])
-}
-
-const app = new Hono<AppEnv>()
+export const app = new Hono<AppEnv>()
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse()
+  if (err instanceof ContentError) return c.json({ error: err.message, ...err.extra }, err.status)
   console.error(err)
   return c.json({ error: 'Algo falló de nuestro lado. Intenta de nuevo en un momento.' }, 500)
 })
@@ -275,38 +234,51 @@ admin.post('/password', async (c) => {
     .bind(await hashPassword(String(next)), user.id)
     .run()
   await endOtherSessions(c, user.id)
+  // Cambiar la contraseña también desconecta a los asistentes.
+  await revokeAllGrants(oauthOf(c), user.id)
+  return c.json({ ok: true })
+})
+
+// --- Asistentes conectados -----------------------------------------------------
+
+const oauthOf = (c: Context<AppEnv>) => c.env.OAUTH_PROVIDER as OAuthHelpers
+
+async function userGrants(oauth: OAuthHelpers, userId: string) {
+  const grants = []
+  let cursor: string | undefined
+  do {
+    const page = await oauth.listUserGrants(userId, { cursor })
+    grants.push(...page.items)
+    cursor = page.cursor
+  } while (cursor)
+  return grants
+}
+
+async function revokeAllGrants(oauth: OAuthHelpers, userId: string) {
+  for (const grant of await userGrants(oauth, userId)) await oauth.revokeGrant(grant.id, userId)
+}
+
+admin.get('/assistants', async (c) => {
+  const grants = await userGrants(oauthOf(c), c.get('user').id)
+  return c.json({
+    assistants: grants
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((g) => ({
+        id: g.id,
+        name: String(g.metadata?.clientName ?? 'Asistente'),
+        domain: g.metadata?.clientDomain ?? null,
+        canPublish: g.scope.includes('publicar'),
+        connectedAt: new Date(g.createdAt * 1000).toISOString(),
+      })),
+  })
+})
+
+admin.delete('/assistants/:id', async (c) => {
+  await oauthOf(c).revokeGrant(c.req.param('id'), c.get('user').id)
   return c.json({ ok: true })
 })
 
 // --- Contenido --------------------------------------------------------------
-
-async function loadEntry(c: Context<AppEnv>, entryId: string) {
-  const row = await c.env.DB.prepare('SELECT * FROM entries WHERE id = ? AND deleted_at IS NULL')
-    .bind(entryId)
-    .first<EntryRow>()
-  const collection = row ? collectionOf(row.collection) : undefined
-  return row && collection ? { row, collection } : null
-}
-
-/**
- * Borra de verdad lo que ya no sirve:
- * - Entradas creadas con "Nuevo" que nunca se guardaron ni publicaron. El panel las borra al salir;
- *   esto recoge las que quedaron si se cerró la pestaña. Un día de margen por si alguien sigue escribiendo.
- * - Lo que lleva más de TRASH_DAYS en la papelera.
- */
-async function cleanup(db: D1Database) {
-  await db.batch([
-    db
-      .prepare(
-        `DELETE FROM entries WHERE version = 1 AND published IS NULL AND first_published_at IS NULL
-         AND slug <> ? AND created_at < ?`,
-      )
-      .bind(SINGLE_SLUG, new Date(Date.now() - 864e5).toISOString()),
-    db
-      .prepare('DELETE FROM entries WHERE deleted_at < ?')
-      .bind(new Date(Date.now() - TRASH_DAYS * 864e5).toISOString()),
-  ])
-}
 
 /** Resumen para la página de inicio del panel. */
 admin.get('/overview', async (c) => {
@@ -331,197 +303,40 @@ admin.get('/collections/:name', async (c) => {
   const name = c.req.param('name')
   const collection = collectionOf(name)
   if (!collection) return c.json({ error: 'Esa sección no existe.' }, 404)
-
-  if (collection.type === 'single') {
-    let row = await c.env.DB.prepare('SELECT * FROM entries WHERE collection = ? AND slug = ?')
-      .bind(name, SINGLE_SLUG)
-      .first<EntryRow>()
-    if (!row) {
-      await c.env.DB.prepare(
-        'INSERT OR IGNORE INTO entries (id, collection, slug, draft) VALUES (?, ?, ?, ?)',
-      )
-        .bind(id(), name, SINGLE_SLUG, JSON.stringify(emptyData(collection.fields)))
-        .run()
-      row = await c.env.DB.prepare('SELECT * FROM entries WHERE collection = ? AND slug = ?')
-        .bind(name, SINGLE_SLUG)
-        .first<EntryRow>()
-    }
-    return c.json({ entry: toAdminEntry(row!, collection) })
-  }
-
-  await cleanup(c.env.DB)
-  const { results } = await c.env.DB.prepare(
-    'SELECT * FROM entries WHERE collection = ? ORDER BY position, created_at',
-  )
-    .bind(name)
-    .all<EntryRow>()
-  const titleOf = (r: EntryRow) =>
-    String(JSON.parse(r.draft)[collection.titleField] ?? '') || 'Sin título'
-  return c.json({
-    items: results
-      .filter((r) => !r.deleted_at)
-      .map((r) => ({ id: r.id, slug: r.slug, title: titleOf(r), status: statusOf(r), updatedAt: r.updated_at })),
-    trash: results
-      .filter((r) => r.deleted_at)
-      .sort((a, b) => b.deleted_at!.localeCompare(a.deleted_at!))
-      .map((r) => ({
-        id: r.id,
-        title: titleOf(r),
-        deletedAt: r.deleted_at,
-        purgeAt: new Date(Date.parse(r.deleted_at!) + TRASH_DAYS * 864e5).toISOString(),
-      })),
-  })
+  if (collection.type === 'single')
+    return c.json({ entry: toAdminEntry(await singleEntry(c.env.DB, name, collection), collection) })
+  return c.json(await listEntries(c.env.DB, name, collection))
 })
 
-/**
- * Un slug libre en la colección. Cuentan como ocupados los de otras entradas (también las de la
- * papelera) y las direcciones antiguas de otras entradas, para no robarles sus enlaces viejos.
- */
-async function uniqueSlug(db: D1Database, collection: string, base: string, exceptId = '') {
-  let slug = base
-  for (let n = 2; ; n++) {
-    const taken = await db
-      .prepare(
-        `SELECT 1 FROM entries WHERE collection = ?1 AND slug = ?2 AND id <> ?3
-         UNION ALL SELECT 1 FROM redirects WHERE collection = ?1 AND from_slug = ?2 AND entry_id <> ?3`,
-      )
-      .bind(collection, slug, exceptId)
-      .first()
-    if (!taken) return slug
-    slug = `${base}-${n}`
-  }
-}
-
 admin.post('/collections/:name/entries', async (c) => {
-  const name = c.req.param('name')
-  const collection = collectionOf(name)
-  if (!collection || collection.type !== 'list') return c.json({ error: 'Esa sección no existe.' }, 404)
   const body = await c.req.json<{ data?: unknown }>().catch(() => ({}) as { data?: unknown })
-  const data = normalize(collection.fields, body.data ?? emptyData(collection.fields), sanitizeHtml)
-  const title = String(data[collection.titleField] ?? '')
-  const slug = await uniqueSlug(c.env.DB, name, slugify(title || collection.singular))
-  const last = await c.env.DB.prepare('SELECT MAX(position) AS p FROM entries WHERE collection = ?')
-    .bind(name)
-    .first<{ p: number | null }>()
-  const entryId = id()
-  await c.env.DB.prepare(
-    'INSERT INTO entries (id, collection, slug, position, draft, updated_by) VALUES (?, ?, ?, ?, ?, ?)',
-  )
-    .bind(entryId, name, slug, (last?.p ?? 0) + 1, JSON.stringify(data), c.get('user').id)
-    .run()
-  const loaded = await loadEntry(c, entryId)
-  return c.json({ entry: toAdminEntry(loaded!.row, collection) }, 201)
+  return c.json({ entry: await createEntry(ctxOf(c), actorOf(c), c.req.param('name'), body.data) }, 201)
 })
 
 admin.get('/entries/:id', async (c) => {
-  const loaded = await loadEntry(c, c.req.param('id'))
+  const loaded = await loadEntry(c.env.DB, c.req.param('id'))
   if (!loaded) return c.json({ error: 'No encontramos esta entrada.' }, 404)
   return c.json({ entry: toAdminEntry(loaded.row, loaded.collection) })
 })
 
-const CONFLICT = {
-  error:
-    'Alguien más guardó cambios en esta página mientras la editabas. Recarga para ver la última versión antes de seguir.',
-  conflict: true,
-}
-
 admin.put('/entries/:id', async (c) => {
-  const loaded = await loadEntry(c, c.req.param('id'))
-  if (!loaded) return c.json({ error: 'No encontramos esta entrada.' }, 404)
-  const { row, collection } = loaded
   const body = await c.req.json<{ data: unknown; version: number; slug?: string }>()
-
-  const draft = JSON.stringify(normalize(collection.fields, body.data, sanitizeHtml))
-  let slug = row.slug
-  if (collection.type === 'list') {
-    if (body.slug !== undefined && body.slug !== row.slug) {
-      // Cambio manual del slug.
-      slug = await uniqueSlug(c.env.DB, row.collection, slugify(String(body.slug)), row.id)
-    } else if (row.first_published_at === null) {
-      // Mientras nunca se haya publicado, el slug sigue al título: nadie tiene aún el enlace.
-      const title = String((JSON.parse(draft) as Record<string, unknown>)[collection.titleField] ?? '')
-      if (title) slug = await uniqueSlug(c.env.DB, row.collection, slugify(title), row.id)
-    }
-  }
-  if (draft === row.draft && slug === row.slug) {
-    return c.json({ entry: toAdminEntry(row, collection) })
-  }
-
-  const user = c.get('user')
-  const res = await c.env.DB.prepare(
-    `UPDATE entries SET draft = ?, slug = ?, version = version + 1, updated_at = ?, updated_by = ?
-     WHERE id = ? AND version = ?`,
-  )
-    .bind(draft, slug, now(), user.id, row.id, body.version)
-    .run()
-  if (!res.meta.changes) return c.json(CONFLICT, 409)
-
-  if (slug !== row.slug) {
-    const db = c.env.DB
-    await db.batch([
-      // Volver a una dirección antigua propia: deja de ser redirección.
-      db.prepare('DELETE FROM redirects WHERE collection = ? AND from_slug = ?').bind(row.collection, slug),
-      // Si ya se publicó alguna vez, alguien puede tener el enlace viejo.
-      ...(row.first_published_at
-        ? [
-            db.prepare(
-              'INSERT OR REPLACE INTO redirects (collection, from_slug, entry_id) VALUES (?, ?, ?)',
-            ).bind(row.collection, row.slug, row.id),
-          ]
-        : []),
-    ])
-  }
-
-  await addRevision(c.env, row.id, 'save', draft, user.id)
-  const fresh = await loadEntry(c, row.id)
-  return c.json({ entry: toAdminEntry(fresh!.row, collection) })
+  if (typeof body.version !== 'number') return c.json({ error: 'Falta la versión.' }, 400)
+  return c.json({ entry: await saveDraft(ctxOf(c), actorOf(c), c.req.param('id'), body) })
 })
 
 admin.post('/entries/:id/publish', async (c) => {
-  const loaded = await loadEntry(c, c.req.param('id'))
-  if (!loaded) return c.json({ error: 'No encontramos esta entrada.' }, 404)
-  const { row, collection } = loaded
   const { version } = await c.req.json<{ version: number }>()
-
-  const problems = validate(collection.fields, JSON.parse(row.draft))
-  if (problems.length)
-    return c.json({ error: 'Hay campos por corregir antes de publicar.', problems }, 422)
-
-  const user = c.get('user')
-  const t = now()
-  const res = await c.env.DB.prepare(
-    `UPDATE entries SET published = draft, published_at = ?1, first_published_at = COALESCE(first_published_at, ?1), updated_at = ?1, updated_by = ?, version = version + 1
-     WHERE id = ? AND version = ?`,
-  )
-    .bind(t, user.id, row.id, version)
-    .run()
-  if (!res.meta.changes) return c.json(CONFLICT, 409)
-
-  await addRevision(c.env, row.id, 'publish', row.draft, user.id)
-  notifySite(c)
-  const fresh = await loadEntry(c, row.id)
-  return c.json({ entry: toAdminEntry(fresh!.row, collection) })
+  if (typeof version !== 'number') return c.json({ error: 'Falta la versión.' }, 400)
+  return c.json({ entry: await publishEntry(ctxOf(c), actorOf(c), c.req.param('id'), version) })
 })
 
-admin.post('/entries/:id/unpublish', async (c) => {
-  const loaded = await loadEntry(c, c.req.param('id'))
-  if (!loaded) return c.json({ error: 'No encontramos esta entrada.' }, 404)
-  const { row, collection } = loaded
-  const user = c.get('user')
-  await c.env.DB.prepare(
-    `UPDATE entries SET published = NULL, published_at = NULL, updated_at = ?, updated_by = ?, version = version + 1
-     WHERE id = ?`,
-  )
-    .bind(now(), user.id, row.id)
-    .run()
-  await addRevision(c.env, row.id, 'unpublish', row.draft, user.id)
-  if (row.published !== null) notifySite(c)
-  const fresh = await loadEntry(c, row.id)
-  return c.json({ entry: toAdminEntry(fresh!.row, collection) })
-})
+admin.post('/entries/:id/unpublish', async (c) =>
+  c.json({ entry: await unpublishEntry(ctxOf(c), actorOf(c), c.req.param('id')) }),
+)
 
 admin.delete('/entries/:id', async (c) => {
-  const loaded = await loadEntry(c, c.req.param('id'))
+  const loaded = await loadEntry(c.env.DB, c.req.param('id'))
   if (!loaded) return c.json({ ok: true })
   if (loaded.collection.type === 'single')
     return c.json({ error: 'Esta página no se puede eliminar.' }, 400)
@@ -533,7 +348,7 @@ admin.delete('/entries/:id', async (c) => {
   }
   // A la papelera; se borra de verdad a los TRASH_DAYS días (ver cleanup).
   await c.env.DB.prepare('UPDATE entries SET deleted_at = ? WHERE id = ?').bind(now(), row.id).run()
-  if (row.published !== null) notifySite(c)
+  if (row.published !== null) notifySite(ctxOf(c))
   return c.json({ ok: true })
 })
 
@@ -544,7 +359,7 @@ admin.post('/entries/:id/recover', async (c) => {
     .first<EntryRow>()
   if (!row) return c.json({ error: 'Ya no está en la papelera.' }, 404)
   await c.env.DB.prepare('UPDATE entries SET deleted_at = NULL WHERE id = ?').bind(row.id).run()
-  if (row.published !== null) notifySite(c)
+  if (row.published !== null) notifySite(ctxOf(c))
   return c.json({ ok: true, published: row.published !== null })
 })
 
@@ -562,13 +377,13 @@ admin.post('/collections/:name/order', async (c) => {
     ),
   )
   // El orden es visible en el sitio de inmediato: no pasa por borrador.
-  notifySite(c)
+  notifySite(ctxOf(c))
   return c.json({ ok: true })
 })
 
 admin.get('/entries/:id/revisions', async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.action, r.data, r.created_at AS createdAt, u.name AS userName
+    `SELECT r.id, r.action, r.data, r.via, r.created_at AS createdAt, u.name AS userName
      FROM revisions r LEFT JOIN users u ON u.id = r.user_id
      WHERE r.entry_id = ? ORDER BY r.created_at DESC`,
   )
@@ -578,28 +393,8 @@ admin.get('/entries/:id/revisions', async (c) => {
 })
 
 admin.post('/entries/:id/restore', async (c) => {
-  const loaded = await loadEntry(c, c.req.param('id'))
-  if (!loaded) return c.json({ error: 'No encontramos esta entrada.' }, 404)
-  const { row, collection } = loaded
   const { revisionId, version } = await c.req.json<{ revisionId: string; version: number }>()
-  const rev = await c.env.DB.prepare('SELECT data FROM revisions WHERE id = ? AND entry_id = ?')
-    .bind(revisionId, row.id)
-    .first<{ data: string }>()
-  if (!rev) return c.json({ error: 'No encontramos esa versión.' }, 404)
-
-  // Se normaliza contra el esquema actual por si cambió desde entonces.
-  const draft = JSON.stringify(normalize(collection.fields, JSON.parse(rev.data), sanitizeHtml))
-  const user = c.get('user')
-  const res = await c.env.DB.prepare(
-    `UPDATE entries SET draft = ?, version = version + 1, updated_at = ?, updated_by = ?
-     WHERE id = ? AND version = ?`,
-  )
-    .bind(draft, now(), user.id, row.id, version)
-    .run()
-  if (!res.meta.changes) return c.json(CONFLICT, 409)
-  await addRevision(c.env, row.id, 'restore', draft, user.id)
-  const fresh = await loadEntry(c, row.id)
-  return c.json({ entry: toAdminEntry(fresh!.row, collection) })
+  return c.json({ entry: await restoreRevision(ctxOf(c), actorOf(c), c.req.param('id'), revisionId, version) })
 })
 
 // --- Archivos ----------------------------------------------------------------
@@ -632,17 +427,21 @@ admin.post('/media', async (c) => {
   return c.json({ key, url: `/media/${key}`, alt: '', width, height }, 201)
 })
 
-admin.get('/media', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    'SELECT key, filename, width, height, created_at AS createdAt FROM media ORDER BY created_at DESC LIMIT 200',
-  ).all<{ key: string }>()
-  return c.json({ media: results.map((m) => ({ ...m, url: `/media/${m.key}` })) })
-})
+admin.get('/media', async (c) => c.json({ media: await listMedia(c.env.DB) }))
 
 app.route('/api/admin', admin)
+app.route('/authorize', authorize)
 app.all('/api/*', (c) => c.json({ error: 'No encontrado' }, 404))
 
 // Todo lo demás es el panel (SPA servida como assets estáticos).
 app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw))
 
-export default app
+/**
+ * El proveedor OAuth atiende /mcp (con token), /oauth/* y /.well-known/*; todo lo demás
+ * pasa a la app de arriba.
+ */
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return oauthProvider(new URL(request.url).origin, app, mcpHandler).fetch(request, env, ctx)
+  },
+} satisfies ExportedHandler<Env>

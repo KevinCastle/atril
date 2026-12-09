@@ -14,9 +14,12 @@ chico entra holgado en el plan gratuito.
 └──────────────┘          │  /api/admin  API del panel   │          │  Next, …)    │
                           │  /api/content API pública    │          └──────▲───────┘
                           │  /media     imágenes (R2)    │                 │
-                          └───────┬──────────────────────┘   deploy hook   │
+┌──────────────┐  MCP     │  /mcp       asistentes (IA)  │                 │
+│ Claude,      │ ───────▶ │  /authorize permiso (OAuth)  │                 │
+│ ChatGPT…     │          └───────┬──────────────────────┘   deploy hook   │
+└──────────────┘                  │                                        │
                                   │ al publicar ───────────────────────────┘
-                              D1 (SQL)
+                           D1 (SQL) + KV
 ```
 
 ## Puesta en marcha (local)
@@ -40,6 +43,7 @@ en otra (http://localhost:5173, reenvía la API al Worker).
 npx wrangler login
 npx wrangler d1 create atril            # copia el database_id en wrangler.jsonc
 npx wrangler r2 bucket create atril-media
+npx wrangler kv namespace create OAUTH_KV # copia el id en wrangler.jsonc (asistentes conectados)
 pnpm run deploy                           # compila el panel, migra D1 y publica el Worker
 pnpm user:create --email clienta@correo.cl --name "Ana" --remote
 ```
@@ -125,6 +129,25 @@ Ejemplos con Astro y Nuxt en [`examples/astro.md`](examples/astro.md).
 - Aviso al salir con cambios sin guardar; `Ctrl/Cmd + S` guarda. Lo no guardado queda copiado en
   el navegador, así que una sesión vencida o una pestaña cerrada no lo pierden.
 - Funciona en el celular (barra fija de Guardar / Publicar).
+- En *Mi cuenta*, los asistentes conectados (Claude, ChatGPT) y cómo conectar uno.
+
+## Editar con un asistente (Claude, ChatGPT)
+
+La persona puede pedirle a su asistente cosas como *"cambia el horario de atención a 9 a 18 h"*
+o *"agrega un servicio de poda con este texto"*. Atril expone un servidor MCP en `/mcp`, protegido
+con OAuth: no hay tokens que copiar ni claves de API, sirve con una cuenta normal de Claude o
+de ChatGPT, y una vez conectado funciona desde el teléfono.
+
+1. En la web de Claude: *Personalizar → Conectores → Agregar conector personalizado*. En ChatGPT:
+   *Plugins → agregar uno propio* (puede requerir activar el modo desarrollador según el plan).
+2. Dirección: `https://cms.dominiodelcliente.cl/mcp` (está en *Mi cuenta*, con botón Copiar).
+3. Se abre la pantalla de Atril: entra con su correo y contraseña y da el permiso. Por defecto el
+   asistente **solo guarda borradores**; publicar es una casilla aparte, desmarcada.
+
+Herramientas: `describe_site` (secciones y campos), `list_entries`, `get_entry`, `create_entry`,
+`save_draft` (cambia solo los campos indicados), `publish` (solo con permiso) y `list_images`.
+Pasan por las mismas reglas que el panel: validación, control de versión e historial, donde queda
+"Ana vía Claude". No puede eliminar, subir fotos ni tocar cuentas.
 
 ## Seguridad
 
@@ -134,7 +157,11 @@ Ejemplos con Astro y Nuxt en [`examples/astro.md`](examples/astro.md).
 - La API del panel rechaza peticiones de otro origen (CSRF).
 - El HTML del texto enriquecido se sanea en el servidor con una lista blanca de etiquetas.
 - Solo se aceptan imágenes JPG, PNG, WebP, AVIF y GIF (no SVG, que puede llevar scripts).
-- Cambiar la contraseña cierra las otras sesiones.
+- Cambiar la contraseña cierra las otras sesiones y desconecta los asistentes.
+- Asistentes: OAuth 2.1 con PKCE (`@cloudflare/workers-oauth-provider`); en KV solo se guardan
+  hashes de los tokens. La pantalla de permiso muestra a dónde va el acceso, no se puede incrustar
+  en otra página y advierte cuando el cliente corre en el computador. Cada asistente se puede
+  desconectar desde *Mi cuenta*; si no se usa en 60 días, se desconecta solo.
 
 ## Limitaciones conocidas y siguientes pasos
 
@@ -145,8 +172,7 @@ Ejemplos con Astro y Nuxt en [`examples/astro.md`](examples/astro.md).
 - **Archivos huérfanos**: las imágenes que nadie usa quedan en R2. Se puede agregar una limpieza.
 - **Vista previa en vivo** dentro del panel: hoy existe `?preview=`, falta un botón que abra el
   sitio en modo borrador.
-- **Agentes**: si más adelante quieres que Claude edite contenido, basta un endpoint MCP sobre
-  las mismas operaciones de `/api/admin` (con un token aparte).
+- **Asistentes y fotos**: hoy un asistente usa las fotos ya subidas, no puede subir nuevas.
 
 ## Estructura
 
@@ -154,7 +180,7 @@ Ejemplos con Astro y Nuxt en [`examples/astro.md`](examples/astro.md).
 atril.config.ts          Esquema del sitio (lo único que cambia entre clientes)
 migrations/              Esquema de D1
 src/shared/              Tipos del esquema, validación, hash de contraseñas
-src/worker/              API (Hono): panel, pública, medios, sesiones
+src/worker/              API (Hono): panel, pública, medios, sesiones, MCP y OAuth
 src/admin/               Panel (Vue 3 + Tiptap), se sirve como assets del Worker
 src/client/              Cliente para el sitio, sin dependencias
 scripts/create-user.ts   Crear usuarios / resetear contraseñas

@@ -35,6 +35,16 @@ export interface Revision {
   data: Record<string, unknown>
   createdAt: string
   userName: string | null
+  /** El asistente con que se hizo el cambio (Claude, ChatGPT…), si no fue desde el panel. */
+  via: string | null
+}
+
+export interface Assistant {
+  id: string
+  name: string
+  domain: string | null
+  canPublish: boolean
+  connectedAt: string
 }
 
 export class ApiError extends Error {

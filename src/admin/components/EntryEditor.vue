@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
             <div class="history-main">
               <div>
                 <strong>{{ actionLabel[r.action] }}</strong>
-                <span class="muted small"> · {{ r.userName ?? 'Alguien' }} · {{ timeAgo(r.createdAt) }}</span>
+                <span class="muted small"> · {{ r.userName ?? 'Alguien' }}<template v-if="r.via"> vía {{ r.via }}</template> · {{ timeAgo(r.createdAt) }}</span>
               </div>
               <ul v-if="revisionChanges[i].length" class="changes small">
                 <li v-for="ch in revisionChanges[i].slice(0, 4)" :key="ch.label">

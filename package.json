@@ -14,8 +14,11 @@
     "deploy": "vite build && wrangler d1 migrations apply atril --remote && wrangler deploy"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "hono": "^5.0.0",
-    "xss": "^1.0.17"
+    "xss": "^1.0.17",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",

@@ -54,10 +54,10 @@ export async function endOtherSessions(c: Context<AppEnv>, userId: string) {
     .run()
 }
 
-/** Exige una sesión válida y deja la persona en c.var.user. */
-export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+/** La persona con sesión abierta en el panel, o null. Renueva la sesión con el uso. */
+export async function sessionUser(c: Context<AppEnv>): Promise<User | null> {
   const token = getCookie(c, COOKIE)
-  if (!token) return c.json({ error: 'Tu sesión terminó. Vuelve a entrar.' }, 401)
+  if (!token) return null
   const sessionId = await sha256(token)
   const row = await c.env.DB.prepare(
     `SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
@@ -67,7 +67,7 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
     .first<User & { expires_at: string }>()
   if (!row) {
     deleteCookie(c, COOKIE, { path: '/' })
-    return c.json({ error: 'Tu sesión terminó. Vuelve a entrar.' }, 401)
+    return null
   }
   // La sesión se renueva con el uso, a lo más una vez al día para no escribir en cada petición.
   if (Date.parse(row.expires_at) < Date.now() + (SESSION_DAYS - 1) * 864e5) {
@@ -78,6 +78,13 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
     setSessionCookie(c, token, expires)
   }
   const { expires_at: _, ...user } = row
+  return user
+}
+
+/** Exige una sesión válida y deja la persona en c.var.user. */
+export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const user = await sessionUser(c)
+  if (!user) return c.json({ error: 'Tu sesión terminó. Vuelve a entrar.' }, 401)
   c.set('user', user)
   await next()
 }

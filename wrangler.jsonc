@@ -3,12 +3,17 @@
   "name": "atril",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-01",
+  // Impide que la verificación de asistentes (Client ID Metadata Documents) llegue a redes internas.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "assets": {
     "directory": "dist/admin",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/media/*"]
+    "run_worker_first": ["/api/*", "/media/*", "/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/*"]
   },
+  // Conexión de asistentes (Claude, ChatGPT…). Reemplaza por el id que entrega
+  // `wrangler kv namespace create OAUTH_KV`.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
   "d1_databases": [
     {
       "binding": "DB",
