@@ -33,7 +33,7 @@ Requisitos: Node 22.18+ y pnpm.
 ```sh
 mkdir cms && cd cms
 pnpm init
-pnpm add github:KevinCastle/atril#semver:^0.1.0
+pnpm add atril-cms
 pnpm atril init                                         # atril.config.ts, wrangler.jsonc, .gitignore…
 pnpm atril user --email tu@correo.cl --name "Tu nombre"   # muestra una contraseña
 pnpm dev                                                # http://localhost:8787
@@ -53,7 +53,7 @@ Si pnpm avisa de builds ignorados, aprueba `esbuild` y `workerd` (`pnpm approve-
 
 `atril` arma una carpeta `.atril/` (panel compilado, migraciones juntas): no va a git.
 
-**Actualizar Atril** en un sitio: `pnpm update atril` y `pnpm run deploy` (con `run`: `pnpm deploy`
+**Actualizar Atril** en un sitio: `pnpm update atril-cms` y `pnpm run deploy` (con `run`: `pnpm deploy`
 es otro comando de pnpm). Las migraciones nuevas
 se aplican solas.
 
@@ -71,7 +71,7 @@ cms/
 
 ```ts
 // extensions/api.ts
-import { Hono, defineApi, type AppEnv } from 'atril/worker'
+import { Hono, defineApi, type AppEnv } from 'atril-cms/worker'
 
 const reservas = new Hono<AppEnv>()
 reservas.get('/', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM reservas').all()))
@@ -81,7 +81,7 @@ export default defineApi({ admin: { reservas } })
 
 ```ts
 // extensions/panel.ts
-import { definePanel } from 'atril/admin'
+import { definePanel } from 'atril-cms/admin'
 
 export default definePanel({
   nav: [{ title: 'Trabajo', links: [{ label: 'Reservas', to: '/reservas' }] }],
@@ -89,9 +89,9 @@ export default definePanel({
 })
 ```
 
-- `atril/worker` trae `Hono`, `HTTPException`, `z` (zod), `id()`, `now()` y los tipos (`AppEnv`,
+- `atril-cms/worker` trae `Hono`, `HTTPException`, `z` (zod), `id()`, `now()` y los tipos (`AppEnv`,
   `Env`, `User`). En una ruta, `c.get('user')` es la persona con sesión y `c.env` tiene `DB` y `MEDIA`.
-- `atril/admin` trae `api` (pide a `/api/admin/...` con la sesión), `toast`, `session`, `timeAgo`
+- `atril-cms/admin` trae `api` (pide a `/api/admin/...` con la sesión), `toast`, `session`, `timeAgo`
   y `uploadImage`. Las vistas usan las clases del panel (`.page`, `.card`, `.btn`, `.field`…).
 - Las vistas `.vue` necesitan `vue` y `vue-router` como dependencias de desarrollo del sitio, solo
   para el editor (`pnpm add -D vue vue-router`); el panel usa los de Atril.
@@ -167,12 +167,12 @@ GET /api/content/servicios/viejo      → 301 a la dirección actual, si el slug
 GET /api/content/_redirects           → [ { collection, from, to }, … ]   (para generar 301 en el sitio)
 ```
 
-O con el cliente tipado (`atril/client`), que infiere los tipos del esquema. El sitio necesita
-`atril` entre sus dependencias de desarrollo (`pnpm add -D github:KevinCastle/atril#semver:^0.1.0`):
+O con el cliente tipado (`atril-cms/client`), que infiere los tipos del esquema. El sitio necesita
+`atril-cms` entre sus dependencias de desarrollo (`pnpm add -D atril-cms`):
 
 ```ts
 import type config from '../cms/atril.config'
-import { createClient } from 'atril/client'
+import { createClient } from 'atril-cms/client'
 
 const cms = createClient<typeof config>({ url: 'https://cms.misitio.cl' })
 const portada = await cms.get('portada')       // portada.data.titulo: string
@@ -252,19 +252,19 @@ Para el panel con recarga en caliente: `pnpm dev` en una terminal y `pnpm dev:ad
 (http://localhost:5173, reenvía la API al Worker). Para probar un cambio en un sitio antes de
 publicarlo: `pnpm pack` y `pnpm add /ruta/atril-x.y.z.tgz` en su carpeta `cms/`.
 
-Publicar una versión: sube `version` en `package.json`, commit, `git tag vX.Y.Z` y push con
-`--tags`. Los sitios la toman con `pnpm update atril`.
+Publicar una versión: sube `version` en `package.json`, commit, `git tag vX.Y.Z`, push con
+`--tags` y `npm publish`. Los sitios la toman con `pnpm update atril-cms`.
 
 ```
 bin/atril.mjs            CLI (init, dev, deploy, user, seed, migrate)
 atril.config.ts          Esquema de ejemplo (en un sitio, el suyo)
 migrations/              Esquema de D1
-src/shared/              Tipos del esquema (export "atril"), validación, contraseñas
+src/shared/              Tipos del esquema (export "atril-cms"), validación, contraseñas
 src/worker/              API (Hono): panel, pública, medios, sesiones, MCP y OAuth
-src/worker/sdk.ts        Lo que usan las extensiones de la API (export "atril/worker")
+src/worker/sdk.ts        Lo que usan las extensiones de la API (export "atril-cms/worker")
 src/admin/               Panel (Vue 3 + Tiptap); cada sitio lo compila en .atril/admin
-src/admin/sdk.ts         Lo que usan las extensiones del panel (export "atril/admin")
-src/client/              Cliente para el sitio, sin dependencias (export "atril/client")
+src/admin/sdk.ts         Lo que usan las extensiones del panel (export "atril-cms/admin")
+src/client/              Cliente para el sitio, sin dependencias (export "atril-cms/client")
 ```
 
 ## Basado en
@@ -272,3 +272,7 @@ src/client/              Cliente para el sitio, sin dependencias (export "atril/
 - [Hollware](https://github.com/hollware/hollware): el esquema que valida cada escritura, los
   errores que impiden publicar pero no guardar, el historial restaurable y el control de versión
   para no pisar trabajo ajeno.
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).

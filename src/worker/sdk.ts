@@ -1,8 +1,8 @@
 /**
- * Lo que una extensión de la API necesita (export "atril/worker"). Una extensión es un archivo
+ * Lo que una extensión de la API necesita (export "atril-cms/worker"). Una extensión es un archivo
  * `extensions/api.ts` en la carpeta del CMS del sitio:
  *
- *   import { Hono, defineApi, type AppEnv } from 'atril/worker'
+ *   import { Hono, defineApi, type AppEnv } from 'atril-cms/worker'
  *
  *   const reservas = new Hono<AppEnv>()
  *   reservas.get('/', (c) => c.json({ user: c.get('user') }))

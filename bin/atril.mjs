@@ -328,7 +328,7 @@ async function seed(args) {
 // init
 // ---------------------------------------------------------------------------
 
-const CONFIG_TEMPLATE = (site) => `import { defineConfig, f } from 'atril'
+const CONFIG_TEMPLATE = (site) => `import { defineConfig, f } from '${pkg.name}'
 
 /**
  * Qué se puede editar en el sitio. El panel arma los formularios a partir de esto y la API
@@ -366,7 +366,7 @@ export default defineConfig({
 const WRANGLER_TEMPLATE = (name) => `{
   // CMS hecho con Atril. Los ids se obtienen con los comandos de "Producción" en el README de Atril.
   "name": "${name}",
-  "main": "node_modules/atril/src/worker/index.ts",
+  "main": "node_modules/${pkg.name}/src/worker/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["global_fetch_strictly_public"],
   // El esquema de este sitio y sus rutas propias (.atril/ lo arma el comando atril).

@@ -1,8 +1,8 @@
 /**
- * Lo que una extensión del panel necesita (export "atril/admin"). Una extensión es un archivo
+ * Lo que una extensión del panel necesita (export "atril-cms/admin"). Una extensión es un archivo
  * `extensions/panel.ts` en la carpeta del CMS del sitio:
  *
- *   import { definePanel } from 'atril/admin'
+ *   import { definePanel } from 'atril-cms/admin'
  *
  *   export default definePanel({
  *     nav: [{ title: 'Trabajo', links: [{ label: 'Reservas', to: '/reservas' }] }],

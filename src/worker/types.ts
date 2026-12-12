@@ -1,3 +1,5 @@
+// Los tipos de Cloudflare (D1Database, R2Bucket…) vienen con el paquete: el sitio no los instala.
+/// <reference types="@cloudflare/workers-types" />
 export interface Env {
   DB: D1Database
   MEDIA: R2Bucket
