@@ -1,5 +1,6 @@
-import { reactive } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import type { AtrilConfig, Collection } from '../shared/config.ts'
+import { localesOf } from '../shared/i18n.ts'
 import type { User } from '../worker/types.ts'
 import { api } from './api.ts'
 
@@ -7,15 +8,37 @@ interface Session {
   ready: boolean
   user: User | null
   site: AtrilConfig['site'] | null
+  /** Idiomas del contenido (vacío si es uno solo). El primero es el principal. */
+  locales: string[]
   collections: Record<string, Collection>
+  /** Idioma que se está editando. Se recuerda entre entradas y visitas. */
+  editLocale: string
 }
 
-export const session = reactive<Session>({ ready: false, user: null, site: null, collections: {} })
+const LOCALE_KEY = 'atril:idioma'
+export const session = reactive<Session>({
+  ready: false,
+  user: null,
+  site: null,
+  locales: [],
+  collections: {},
+  editLocale: localStorage.getItem(LOCALE_KEY) ?? '',
+})
+watch(() => session.editLocale, (l) => localStorage.setItem(LOCALE_KEY, l))
+
+/** Los idiomas del sitio con su principal, o null si es uno solo. */
+export const siteLocales = computed(() => localesOf({ locales: session.locales }))
 
 export async function loadSession(): Promise<boolean> {
   try {
-    const me = await api.get<{ user: User; site: AtrilConfig['site']; collections: Record<string, Collection> }>('/me')
-    Object.assign(session, me, { ready: true })
+    const me = await api.get<{
+      user: User
+      site: AtrilConfig['site']
+      locales?: string[]
+      collections: Record<string, Collection>
+    }>('/me')
+    Object.assign(session, me, { locales: me.locales ?? [], ready: true })
+    if (!session.locales.includes(session.editLocale)) session.editLocale = session.locales[0] ?? ''
     document.title = `Panel · ${me.site.name}`
     return true
   } catch {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ImageValue, ListField } from '../../shared/config.ts'
+import { inLocale } from '../../shared/i18n.ts'
 import { emptyData } from '../../shared/validate.ts'
 import { ApiError } from '../api.ts'
-import { toast } from '../store.ts'
+import { session, siteLocales, toast } from '../store.ts'
 import { uploadImage } from '../upload.ts'
 import FieldInput from './FieldInput.vue'
 
@@ -42,7 +43,7 @@ async function onFiles(e: Event) {
     progress.value = `Subiendo ${n + 1} de ${files.length}…`
     try {
       const image = await uploadImage(file)
-      next = [...next, { ...emptyData(props.field.fields), [key]: image }]
+      next = [...next, { ...emptyData(props.field.fields, siteLocales.value), [key]: image }]
       items.value = next
     } catch (err) {
       failed++
@@ -58,7 +59,8 @@ function titleOf(item: Record<string, unknown>, i: number) {
   const img = imageOf(item)
   if (img) return img.alt || `Foto ${i + 1}`
   const key = props.field.itemLabel
-  const v = key ? item[key] : null
+  const raw = key ? item[key] : null
+  const v = siteLocales.value ? inLocale(raw, session.editLocale, siteLocales.value) : raw
   return (typeof v === 'string' && v) || (typeof v === 'number' ? String(v) : '') || `Elemento ${i + 1}`
 }
 
@@ -70,7 +72,7 @@ function hasError(i: number) {
 function add() {
   // defineModel actualiza su valor cuando el padre vuelve a renderizar: el índice se calcula antes.
   const index = items.value.length
-  items.value = [...items.value, emptyData(props.field.fields)]
+  items.value = [...items.value, emptyData(props.field.fields, siteLocales.value)]
   open.value = new Set([...open.value, index])
 }
 function remove(i: number) {

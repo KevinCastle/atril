@@ -17,6 +17,12 @@ interface BaseField {
   help?: string
   /** Obligatorio para publicar (un borrador puede guardarse incompleto). */
   required?: boolean
+  /**
+   * Si el sitio tiene varios idiomas: si este campo tiene una versión por idioma. Por defecto se
+   * traducen text, textarea y richtext; usa `false` para textos que no cambian (un nombre) o
+   * `true` para, por ejemplo, un enlace distinto por idioma.
+   */
+  localized?: boolean
 }
 
 export interface TextField extends BaseField {
@@ -147,6 +153,11 @@ export interface AtrilConfig {
     /** URL pública del sitio, para el botón "Ver sitio". */
     url?: string
   }
+  /**
+   * Idiomas del contenido, si son varios: `['en', 'es']`. El primero es el principal (el que se
+   * exige para publicar y el que se muestra si falta una traducción).
+   */
+  locales?: readonly string[]
   collections: Record<string, Collection>
 }
 
@@ -190,6 +201,8 @@ export type ContentOf<F extends Fields> = { [K in keyof F]: FieldValue<F[K]> }
 
 export interface Entry<D> {
   slug: string
+  /** El idioma del contenido, si el sitio tiene varios. */
+  locale?: string
   data: D
   publishedAt: string | null
   updatedAt: string

@@ -5,7 +5,7 @@ import type { Collection } from '../../shared/config.ts'
 import { emptyData, validate } from '../../shared/validate.ts'
 import { changes } from '../diff.ts'
 import { api, ApiError, type AdminEntry, type Revision } from '../api.ts'
-import { session, timeAgo, toast } from '../store.ts'
+import { session, siteLocales, timeAgo, toast } from '../store.ts'
 import FieldInput from './FieldInput.vue'
 import StatusBadge from './StatusBadge.vue'
 
@@ -21,7 +21,10 @@ const busy = ref<'' | 'save' | 'publish' | 'unpublish' | 'restore'>('')
 const showErrors = ref(false)
 
 const dirty = computed(() => JSON.stringify(form.value) !== baseline.value || slug.value !== entry.value.slug)
-const problems = computed(() => validate(props.collection.fields, form.value))
+const problems = computed(() => validate(props.collection.fields, form.value, '', siteLocales.value))
+/** Problemas por idioma, para marcar en el selector el idioma que tiene algo pendiente. */
+const problemsIn = (l: string) =>
+  problems.value.filter((p) => (p.path.includes('@') ? p.path.endsWith(`@${l}`) : l === siteLocales.value?.default)).length
 const errors = computed(() =>
   showErrors.value ? Object.fromEntries(problems.value.map((p) => [p.path, p.message])) : {},
 )
@@ -118,7 +121,12 @@ const revisions = ref<Revision[]>([])
 // Cada versión contra la anterior (la lista viene de la más nueva a la más vieja).
 const revisionChanges = computed(() =>
   revisions.value.map((r, i) =>
-    changes(props.collection.fields, revisions.value[i + 1]?.data ?? emptyData(props.collection.fields), r.data),
+    changes(
+      props.collection.fields,
+      revisions.value[i + 1]?.data ?? emptyData(props.collection.fields, siteLocales.value),
+      r.data,
+      siteLocales.value,
+    ),
   ),
 )
 const actionLabel: Record<Revision['action'], string> = {
@@ -230,6 +238,19 @@ onBeforeUnmount(() => {
       <div>
         <h1>{{ title }}</h1>
         <p v-if="collection.description && collection.type === 'single'" class="muted">{{ collection.description }}</p>
+      </div>
+      <div v-if="siteLocales" class="lang-switch" role="group" aria-label="Idioma que estás editando">
+        <button
+          v-for="l in siteLocales.list"
+          :key="l"
+          type="button"
+          :class="{ active: session.editLocale === l }"
+          :aria-pressed="session.editLocale === l"
+          @click="session.editLocale = l"
+        >
+          {{ l.toUpperCase() }}
+          <span v-if="showErrors && problemsIn(l)" class="lang-dot" :title="`Falta algo en ${l.toUpperCase()}`" />
+        </button>
       </div>
     </header>
 

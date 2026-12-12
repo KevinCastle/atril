@@ -280,6 +280,10 @@ async function seed(args) {
   const data = await load(resolve(CWD, positionals[0]))
   const { normalize, slugify } = await loadAtril('src/shared/validate.ts')
   const { sanitizeHtml } = await loadAtril('src/worker/sanitize.ts')
+  const { localesOf, textOf } = await loadAtril('src/shared/i18n.ts')
+  // Con varios idiomas, un texto traducido va como { en: '…', es: '…' } (o un texto simple, que
+  // queda en el idioma principal).
+  const locales = localesOf(config)
 
   ensureMigrated(values.remote)
   const count = JSON.parse(d1(values.remote, ['--json', '--command', 'SELECT COUNT(*) AS n FROM entries'], { capture: true }))[0]
@@ -292,7 +296,7 @@ async function seed(args) {
   const now = new Date().toISOString()
   const statements = []
   const insert = (name, collection, slug, position, input) => {
-    const json = JSON.stringify(normalize(collection.fields, input, sanitizeHtml))
+    const json = JSON.stringify(normalize(collection.fields, input, sanitizeHtml, locales))
     statements.push(
       `INSERT INTO entries (id, collection, slug, position, draft, published, published_at, first_published_at, updated_at)
        VALUES (${sql(crypto.randomUUID())}, ${sql(name)}, ${sql(slug)}, ${position}, ${sql(json)}, ${sql(json)}, ${sql(now)}, ${sql(now)}, ${sql(now)});`,
@@ -309,7 +313,7 @@ async function seed(args) {
       if (!Array.isArray(value)) fail(`"${name}" es una lista: va un arreglo de entradas.`)
       const used = new Set()
       value.forEach((item, i) => {
-        const base = slugify(String(item?.[collection.titleField] ?? '')) || slugify(collection.singular)
+        const base = slugify(textOf(item?.[collection.titleField], locales)) || slugify(collection.singular)
         let slug = base
         for (let n = 2; used.has(slug); n++) slug = `${base}-${n}`
         used.add(slug)
@@ -337,6 +341,8 @@ const CONFIG_TEMPLATE = (site) => `import { defineConfig, f } from '${pkg.name}'
  */
 export default defineConfig({
   site: { name: ${JSON.stringify(site)} },
+  // Varios idiomas: los textos tendrán una versión por idioma (el primero es el principal).
+  // locales: ['es', 'en'],
   collections: {
     portada: {
       type: 'single',

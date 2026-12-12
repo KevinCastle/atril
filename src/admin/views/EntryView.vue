@@ -2,9 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { TRASH_DAYS } from '../../shared/config.ts'
+import { textOf } from '../../shared/i18n.ts'
 import { api, ApiError, type AdminEntry } from '../api.ts'
 import EntryEditor from '../components/EntryEditor.vue'
-import { session, toast } from '../store.ts'
+import { session, siteLocales, toast } from '../store.ts'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,7 +26,7 @@ onMounted(async () => {
 const title = computed(() => {
   const c = collection.value
   if (!c || c.type !== 'list' || !entry.value) return ''
-  return String(entry.value.data[c.titleField] || '') || `Nuevo ${c.singular}`
+  return textOf(entry.value.data[c.titleField], siteLocales.value) || `Nuevo ${c.singular}`
 })
 
 async function remove() {

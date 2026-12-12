@@ -35,6 +35,8 @@ calls to you for every typo.
 - **Edit with AI.** A built-in [MCP](https://modelcontextprotocol.io) server lets the owner
   connect Claude or ChatGPT with OAuth. Assistants save drafts by default and can only publish
   with explicit permission.
+- **Multilingual content.** Declare `locales: ['en', 'es']` and texts get one version per
+  language, with a language switcher in the panel and fallback to the main language.
 - **Typed client.** `atril-cms/client` infers your content types from the schema.
 - **Static-site friendly.** Triggers a deploy hook on publish, and keeps 301s when a slug changes.
 - **Extensible.** Add custom API routes, panel pages and tables per site without forking.
@@ -120,6 +122,29 @@ Every field accepts `required` (needed to publish) and `help` (a hint below the 
 > Renaming a field is treated as removing it and adding a new one. The old content stays in the
 > history but disappears from the entry on the next save.
 
+### Multiple languages
+
+Add `locales` to the config. The first one is the main language:
+
+```ts
+export default defineConfig({
+  site: { name: 'Kevin Castillo' },
+  locales: ['en', 'es'],
+  collections: { /* … */ },
+})
+```
+
+- `text`, `textarea` and `richtext` fields get one version per language. Everything else (numbers,
+  links, images…) is shared. Override it per field with `localized: false` (a name that never
+  changes) or `localized: true` (a different link per language).
+- Only the main language is required to publish. A missing translation falls back to the main
+  language, and the panel flags it as untranslated.
+- The panel shows an **EN / ES** switcher on every entry; AI assistants are told to keep
+  translations in sync.
+- Seed files take translated values as `{ en: '…', es: '…' }`.
+
+You can add `locales` to an existing site: current texts become the main language.
+
 ## Use the content in your site
 
 Install Atril in the site too, to get the typed client:
@@ -137,6 +162,10 @@ const cms = createClient<typeof config>({ url: 'https://cms.example.com' })
 const home = await cms.get('home')              // home.data.title is a string
 const services = await cms.list('services')     // in the order chosen in the panel
 const service = await cms.entry('services', 'pruning')
+
+// Multilingual sites: pick a language (defaults to the main one)
+const es = createClient<typeof config>({ url: 'https://cms.example.com', locale: 'es' })
+const homeEs = await cms.withLocale('es').get('home')
 ```
 
 | Method | Returns |
@@ -145,6 +174,7 @@ const service = await cms.entry('services', 'pruning')
 | `list(collection)` | Published entries of a `list` collection, in panel order |
 | `entry(collection, slug)` | One entry, or `null`. Old slugs return the entry with its current slug, so you can 301 |
 | `redirects()` | Old slugs, to generate redirects at build time |
+| `withLocale(locale)` | The same client in another language |
 
 Prefer plain HTTP? The public API only returns published content:
 
@@ -153,6 +183,7 @@ GET /api/content/home               → { slug, data, publishedAt, updatedAt }
 GET /api/content/services           → [{ slug, data, … }, …]
 GET /api/content/services/pruning   → one entry, or 404
 GET /api/content/_redirects         → [{ collection, from, to }, …]
+GET /api/content/home?locale=es     → translated fields in Spanish (main language if missing)
 ```
 
 Full Astro and Nuxt examples, including redirects and draft previews, are in

@@ -4,6 +4,8 @@ import { HTTPException } from 'hono/http-exception'
 import config from 'atril-site-config'
 import extensions from 'atril-site-api'
 import { MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from '../shared/password.ts'
+import type { Collection } from '../shared/config.ts'
+import { resolveLocale } from '../shared/i18n.ts'
 import { slugify } from '../shared/validate.ts'
 import {
   endOtherSessions,
@@ -23,6 +25,7 @@ import {
   listEntries,
   listMedia,
   loadEntry,
+  locales,
   notifySite,
   now,
   publishEntry,
@@ -96,10 +99,14 @@ function absolutize(value: unknown, origin: string): unknown {
   return value
 }
 
-function toPublicEntry(row: EntryRow, preview: boolean, origin: string) {
+function toPublicEntry(row: EntryRow, collection: Collection, preview: boolean, origin: string, locale: string | null) {
+  let data = JSON.parse(preview ? row.draft : (row.published as string))
+  // Cada campo traducido llega como valor simple en el idioma pedido (o en el principal, si falta).
+  if (locale) data = resolveLocale(collection.fields, data, locale, locales)
   return {
     slug: row.slug,
-    data: absolutize(JSON.parse(preview ? row.draft : (row.published as string)), origin),
+    ...(locale ? { locale } : {}),
+    data: absolutize(data, origin),
     publishedAt: row.published_at,
     updatedAt: row.updated_at,
   }
@@ -125,6 +132,14 @@ pub.get('/content/:collection/:slug?', async (c) => {
   const collection = collectionOf(name)
   if (!collection) return c.json({ error: `No existe la colección "${name}"` }, 404)
 
+  // Con varios idiomas, ?locale=es elige uno; sin el parámetro se entrega el principal.
+  let locale: string | null = null
+  if (locales) {
+    locale = c.req.query('locale') ?? locales.default
+    if (!locales.list.includes(locale))
+      return c.json({ error: `Idioma "${locale}" no disponible. Usa: ${locales.list.join(', ')}` }, 400)
+  }
+
   const secret = c.env.PREVIEW_SECRET
   const preview = Boolean(secret) && c.req.query('preview') === secret
   const visible = `AND deleted_at IS NULL ${preview ? '' : 'AND published IS NOT NULL'}`
@@ -138,7 +153,7 @@ pub.get('/content/:collection/:slug?', async (c) => {
     )
       .bind(name, slug)
       .first<EntryRow>()
-    if (row) return c.json(toPublicEntry(row, preview, origin))
+    if (row) return c.json(toPublicEntry(row, collection, preview, origin, locale))
 
     // ¿Es una dirección antigua? Se redirige a la actual, conservando ?preview.
     const moved = await c.env.DB.prepare(
@@ -158,7 +173,7 @@ pub.get('/content/:collection/:slug?', async (c) => {
   )
     .bind(name)
     .all<EntryRow>()
-  return c.json(results.map((r) => toPublicEntry(r, preview, origin)))
+  return c.json(results.map((r) => toPublicEntry(r, collection, preview, origin, locale)))
 })
 
 app.route('/api', pub)
@@ -218,7 +233,7 @@ admin.post('/logout', async (c) => {
 admin.use('*', requireUser)
 
 admin.get('/me', (c) =>
-  c.json({ user: c.get('user'), site: config.site, collections: config.collections }),
+  c.json({ user: c.get('user'), site: config.site, locales: locales?.list ?? [], collections: config.collections }),
 )
 
 admin.post('/password', async (c) => {

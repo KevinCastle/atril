@@ -9,6 +9,10 @@
  *   const portada = await cms.get('portada')          // Entry<{ titulo: string, … }>
  *   const servicios = await cms.list('servicios')      // Entry<…>[] en el orden del panel
  *   const uno = await cms.entry('servicios', 'riego')  // Entry<…> | null
+ *
+ * Con varios idiomas (locales en atril.config.ts), cada campo traducido llega en el idioma pedido:
+ *
+ *   const es = createClient<typeof config>({ url, locale: 'es' })   // o cms.withLocale('es')
  */
 import type { AtrilConfig, Content, Entry, Redirect } from '../shared/config.ts'
 
@@ -19,9 +23,14 @@ type CollectionsOf<C extends AtrilConfig, T extends 'single' | 'list'> = {
 }[keyof C['collections']] &
   string
 
-export interface ClientOptions {
+/** Los idiomas declarados en el esquema (`locales`), o string si no declara ninguno. */
+export type LocaleOf<C extends AtrilConfig> = C['locales'] extends readonly (infer L extends string)[] ? L : string
+
+export interface ClientOptions<L extends string = string> {
   /** URL del CMS, sin barra final. */
   url: string
+  /** Idioma del contenido, si el sitio tiene varios. Sin él, llega el idioma principal. */
+  locale?: L
   /** Si el CMS tiene READ_TOKEN. */
   token?: string
   /** PREVIEW_SECRET, para mostrar borradores en una vista previa. */
@@ -40,12 +49,13 @@ export class AtrilError extends Error {
   }
 }
 
-export function createClient<C extends AtrilConfig>(options: ClientOptions) {
+export function createClient<C extends AtrilConfig>(options: ClientOptions<LocaleOf<C>>) {
   const base = options.url.replace(/\/+$/, '')
   const doFetch = options.fetch ?? fetch
 
   async function request<T>(path: string): Promise<T | null> {
     const url = new URL(`${base}/api/content/${path}`)
+    if (options.locale) url.searchParams.set('locale', options.locale)
     if (options.preview) url.searchParams.set('preview', options.preview)
     const res = await doFetch(url, {
       ...options.fetchOptions,
@@ -77,5 +87,8 @@ export function createClient<C extends AtrilConfig>(options: ClientOptions) {
 
     /** Direcciones antiguas de entradas publicadas, para generar redirecciones 301 al compilar. */
     redirects: async () => (await request<Redirect[]>('_redirects')) ?? [],
+
+    /** El mismo cliente, en otro idioma: `cms.withLocale('es').get('portada')`. */
+    withLocale: (locale: LocaleOf<C>) => createClient<C>({ ...options, locale }),
   }
 }

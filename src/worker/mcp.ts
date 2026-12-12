@@ -8,6 +8,7 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import config from 'atril-site-config'
 import type { Collection, Field, Fields } from '../shared/config.ts'
+import { isLocaleMap, isLocalized } from '../shared/i18n.ts'
 import { optionValues } from '../shared/validate.ts'
 import {
   ContentError,
@@ -16,6 +17,7 @@ import {
   listEntries,
   listMedia,
   loadEntry,
+  locales,
   publishEntry,
   saveDraft,
   singleEntry,
@@ -30,7 +32,13 @@ const INSTRUCTIONS = `Este servidor edita el contenido del sitio "${config.site.
 Empieza con describe_site para conocer las secciones y sus campos.
 Los cambios se guardan como borrador; el sitio solo cambia al publicar.
 Publica solo si la persona lo pidió explícitamente. Si no tienes permiso para publicar, dile que lo haga desde el panel.
-Escribe en el mismo idioma y tono que el contenido existente.`
+Escribe en el mismo idioma y tono que el contenido existente.${
+  locales
+    ? `
+El sitio está en varios idiomas (${locales.list.join(', ')}; el principal es ${locales.default}). Los campos con "translated": true guardan un texto por idioma: { "${locales.list.join('": "…", "')}": "…" }.
+Si cambias un texto, actualiza también sus traducciones para que digan lo mismo, salvo que la persona pida otra cosa.`
+    : ''
+}`
 
 // ---------------------------------------------------------------------------
 // Descripción del esquema para el asistente
@@ -38,6 +46,7 @@ Escribe en el mismo idioma y tono que el contenido existente.`
 
 function describeField(field: Field): Record<string, unknown> {
   const out: Record<string, unknown> = { type: field.type, label: field.label }
+  if (locales && isLocalized(field, locales)) out.translated = true
   if (field.required) out.required = true
   if (field.help) out.help = field.help
   switch (field.type) {
@@ -76,6 +85,7 @@ const describeFields = (fields: Fields) =>
 function describeSite() {
   return {
     site: config.site.name,
+    ...(locales ? { languages: locales.list, mainLanguage: locales.default } : {}),
     sections: Object.entries(config.collections as Record<string, Collection>).map(([name, c]) => ({
       collection: name,
       label: c.label,
@@ -197,17 +207,35 @@ function buildServer(ctx: Ctx, actor: Actor, scopes: string[]) {
         entry_id: z.string(),
         changes: z.record(z.string(), z.unknown()).describe('Campos a cambiar y su nuevo valor'),
         slug: z.string().optional().describe('Nueva dirección (slug). Solo si la persona lo pide.'),
+        locale: z
+          .string()
+          .optional()
+          .describe(
+            'Solo si el sitio tiene varios idiomas: el de los textos traducidos que vienen como valor simple (por defecto, el principal). Para cambiar varios idiomas a la vez, envía el campo como { idioma: texto }.',
+          ),
       }),
       annotations: { destructiveHint: false, idempotentHint: true },
     },
-    async ({ entry_id, changes, slug }) =>
+    async ({ entry_id, changes, slug, locale }) =>
       run(async () => {
+        if (locale && !locales?.list.includes(locale))
+          throw new ContentError(`Idioma "${locale}" no disponible${locales ? `. Usa: ${locales.list.join(', ')}` : ''}.`, 400)
         const loaded = await loadEntry(db, entry_id)
         if (!loaded) throw new ContentError('No encontramos esta entrada.', 404)
         const unknown = Object.keys(changes).filter((k) => !Object.hasOwn(loaded.collection.fields, k))
         if (unknown.length)
           throw new ContentError(`Estos campos no existen en la sección: ${unknown.join(', ')}.`, 400)
-        const data = { ...JSON.parse(loaded.row.draft), ...changes }
+        const current = JSON.parse(loaded.row.draft) as Record<string, unknown>
+        const data = { ...current }
+        for (const [key, value] of Object.entries(changes)) {
+          const field = loaded.collection.fields[key]
+          if (locales && isLocalized(field, locales)) {
+            // Solo cambia el idioma indicado; las otras traducciones se conservan.
+            const before = isLocaleMap(current[key], locales) ? current[key] : { [locales.default]: current[key] }
+            const patch = isLocaleMap(value, locales) ? value : { [locale ?? locales.default]: value }
+            data[key] = { ...before, ...patch }
+          } else data[key] = value
+        }
         return saveDraft(ctx, actor, entry_id, { data, version: loaded.row.version, slug })
       }),
   )

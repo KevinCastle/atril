@@ -1,4 +1,5 @@
 import type { Field, Fields, ImageValue } from '../shared/config.ts'
+import { isLocalized, type Locales } from '../shared/i18n.ts'
 
 export interface Change {
   label: string
@@ -42,12 +43,31 @@ function count(n: number) {
 }
 
 /** Qué campos cambiaron de una versión a otra, con un resumen legible de cada valor. */
-export function changes(fields: Fields, before: Record<string, unknown>, after: Record<string, unknown>): Change[] {
+export function changes(
+  fields: Fields,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  locales: Locales | null = null,
+): Change[] {
   const out: Change[] = []
   for (const [key, field] of Object.entries(fields)) {
     const a = before[key]
     const b = after[key]
     if (JSON.stringify(a ?? null) === JSON.stringify(b ?? null)) continue
+
+    // Un campo traducido se compara idioma por idioma: "Título (ES)".
+    if (locales && isLocalized(field, locales)) {
+      const byLang = (v: unknown, l: string) =>
+        typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[l] : l === locales.default ? v : undefined
+      for (const l of locales.list) {
+        const la = byLang(a, l)
+        const lb = byLang(b, l)
+        if (JSON.stringify(la ?? '') === JSON.stringify(lb ?? '')) continue
+        const one = changes({ [key]: { ...field, label: `${field.label} (${l.toUpperCase()})` } }, { [key]: la }, { [key]: lb })
+        out.push(...one)
+      }
+      continue
+    }
     const label = field.label
 
     if (field.type === 'image') {

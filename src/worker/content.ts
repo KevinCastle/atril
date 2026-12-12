@@ -3,7 +3,8 @@
  * pase exactamente por las mismas reglas que una persona: validación, versiones e historial.
  */
 import config from 'atril-site-config'
-import { TRASH_DAYS, type Collection } from '../shared/config.ts'
+import { TRASH_DAYS, type AtrilConfig, type Collection } from '../shared/config.ts'
+import { localesOf, textOf } from '../shared/i18n.ts'
 import { emptyData, normalize, slugify, validate } from '../shared/validate.ts'
 import { sanitizeHtml } from './sanitize.ts'
 import type { EntryRow, Env } from './types.ts'
@@ -14,6 +15,8 @@ const MAX_REVISIONS = 50
 export { sanitizeHtml }
 
 const collections: Record<string, Collection> = config.collections
+/** Idiomas del sitio (null si es uno solo). */
+export const locales = localesOf(config as AtrilConfig)
 export const collectionOf = (name: string): Collection | undefined =>
   Object.hasOwn(collections, name) ? collections[name] : undefined
 
@@ -54,7 +57,8 @@ export function statusOf(row: Pick<EntryRow, 'draft' | 'published'>) {
 }
 
 export function toAdminEntry(row: EntryRow, collection: Collection) {
-  const draft = JSON.parse(row.draft)
+  // Normalizado para que el panel reciba siempre la forma actual (por ejemplo, si se agregó un idioma).
+  const draft = normalize(collection.fields, JSON.parse(row.draft), sanitizeHtml, locales)
   return {
     id: row.id,
     collection: row.collection,
@@ -62,7 +66,7 @@ export function toAdminEntry(row: EntryRow, collection: Collection) {
     data: draft,
     version: row.version,
     status: statusOf(row),
-    problems: validate(collection.fields, draft),
+    problems: validate(collection.fields, draft, '', locales),
     updatedAt: row.updated_at,
     publishedAt: row.published_at,
   }
@@ -137,7 +141,7 @@ export async function singleEntry(db: D1Database, name: string, collection: Coll
   if (!row) {
     await db
       .prepare('INSERT OR IGNORE INTO entries (id, collection, slug, draft) VALUES (?, ?, ?, ?)')
-      .bind(id(), name, SINGLE_SLUG, JSON.stringify(emptyData(collection.fields)))
+      .bind(id(), name, SINGLE_SLUG, JSON.stringify(emptyData(collection.fields, locales)))
       .run()
     row = await find()
   }
@@ -151,7 +155,7 @@ export async function listEntries(db: D1Database, name: string, collection: Coll
     .prepare('SELECT * FROM entries WHERE collection = ? ORDER BY position, created_at')
     .bind(name)
     .all<EntryRow>()
-  const titleOf = (r: EntryRow) => String(JSON.parse(r.draft)[collection.titleField] ?? '') || 'Sin título'
+  const titleOf = (r: EntryRow) => textOf(JSON.parse(r.draft)[collection.titleField], locales) || 'Sin título'
   return {
     items: results
       .filter((r) => !r.deleted_at)
@@ -191,8 +195,8 @@ export async function createEntry(ctx: Ctx, actor: Actor, name: string, input?: 
   const collection = collectionOf(name)
   if (!collection || collection.type !== 'list') throw new ContentError('Esa sección no existe.', 404)
   const db = ctx.env.DB
-  const data = normalize(collection.fields, input ?? emptyData(collection.fields), sanitizeHtml)
-  const title = String(data[collection.titleField] ?? '')
+  const data = normalize(collection.fields, input ?? emptyData(collection.fields, locales), sanitizeHtml, locales)
+  const title = textOf(data[collection.titleField], locales)
   const slug = await uniqueSlug(db, name, slugify(title || collection.singular))
   const last = await db
     .prepare('SELECT MAX(position) AS p FROM entries WHERE collection = ?')
@@ -218,7 +222,7 @@ export async function saveDraft(
 ) {
   const db = ctx.env.DB
   const { row, collection } = await mustLoad(db, entryId)
-  const draft = JSON.stringify(normalize(collection.fields, input.data, sanitizeHtml))
+  const draft = JSON.stringify(normalize(collection.fields, input.data, sanitizeHtml, locales))
   let slug = row.slug
   if (collection.type === 'list') {
     if (input.slug !== undefined && input.slug !== row.slug) {
@@ -226,7 +230,7 @@ export async function saveDraft(
       slug = await uniqueSlug(db, row.collection, slugify(String(input.slug)), row.id)
     } else if (row.first_published_at === null) {
       // Mientras nunca se haya publicado, el slug sigue al título: nadie tiene aún el enlace.
-      const title = String((JSON.parse(draft) as Record<string, unknown>)[collection.titleField] ?? '')
+      const title = textOf((JSON.parse(draft) as Record<string, unknown>)[collection.titleField], locales)
       if (title) slug = await uniqueSlug(db, row.collection, slugify(title), row.id)
     }
   }
@@ -263,7 +267,7 @@ export async function saveDraft(
 export async function publishEntry(ctx: Ctx, actor: Actor, entryId: string, version?: number) {
   const db = ctx.env.DB
   const { row, collection } = await mustLoad(db, entryId)
-  const problems = validate(collection.fields, JSON.parse(row.draft))
+  const problems = validate(collection.fields, normalize(collection.fields, JSON.parse(row.draft), sanitizeHtml, locales), '', locales)
   if (problems.length) throw new ContentError('Hay campos por corregir antes de publicar.', 422, { problems })
 
   const t = now()
@@ -307,7 +311,7 @@ export async function restoreRevision(ctx: Ctx, actor: Actor, entryId: string, r
   if (!rev) throw new ContentError('No encontramos esa versión.', 404)
 
   // Se normaliza contra el esquema actual por si cambió desde entonces.
-  const draft = JSON.stringify(normalize(collection.fields, JSON.parse(rev.data), sanitizeHtml))
+  const draft = JSON.stringify(normalize(collection.fields, JSON.parse(rev.data), sanitizeHtml, locales))
   const res = await db
     .prepare('UPDATE entries SET draft = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ? AND version = ?')
     .bind(draft, now(), actor.userId, row.id, version)
