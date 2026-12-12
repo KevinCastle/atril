@@ -1,0 +1,46 @@
+# Sube a npm cada versión al subir una etiqueta vX.Y.Z (Trusted Publishing, OIDC: no hay tokens
+# guardados en GitHub). Queda pendiente (staged) hasta aprobarla en npmjs.com con la passkey.
+name: Publicar en npm
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write # para que npm verifique que la publicación viene de este repo
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: La etiqueta coincide con la versión de package.json
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "La etiqueta es $GITHUB_REF_NAME pero package.json dice $VERSION." >&2
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Instalar y revisar tipos
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+
+      # npm 11.5+ usa OIDC solo; la procedencia (provenance) se agrega sola.
+      - name: Subir a npm (pendiente de aprobación)
+        run: |
+          npm install -g npm@latest
+          npm stage publish

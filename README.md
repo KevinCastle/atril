@@ -1,82 +1,251 @@
+<div align="center">
+
 # Atril
 
-CMS headless mínimo para sitios hechos a medida. Tú defines qué se puede editar en un archivo;
-la persona dueña del sitio entra a un panel, edita con formularios y aprieta **Publicar**.
-Sin Git, sin Markdown, sin PRs.
+**A tiny headless CMS that lets your clients edit their own website.**
+Runs entirely on Cloudflare's free tier. Editable from a friendly panel, or from Claude and ChatGPT.
 
-Corre entero en Cloudflare (Worker + D1 + R2), en la cuenta tuya o del cliente. Para un sitio
-chico entra holgado en el plan gratuito.
+[![npm version](https://img.shields.io/npm/v/atril-cms?color=2f6b4f)](https://www.npmjs.com/package/atril-cms)
+[![license](https://img.shields.io/npm/l/atril-cms?color=2f6b4f)](LICENSE)
+[![node](https://img.shields.io/node/v/atril-cms?color=2f6b4f)](package.json)
+[![Cloudflare Workers](https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-f38020)](https://workers.cloudflare.com)
 
-```
-┌──────────────┐  edita   ┌──────────────────────────────┐   lee    ┌──────────────┐
-│ Dueña del    │ ───────▶ │  Worker "atril"              │ ◀─────── │ Sitio        │
-│ sitio (panel)│          │  /         panel (Vue)       │  JSON    │ (Astro, Nuxt,│
-└──────────────┘          │  /api/admin  API del panel   │          │  Next, …)    │
-                          │  /api/content API pública    │          └──────▲───────┘
-                          │  /media     imágenes (R2)    │                 │
-┌──────────────┐  MCP     │  /mcp       asistentes (IA)  │                 │
-│ Claude,      │ ───────▶ │  /authorize permiso (OAuth)  │                 │
-│ ChatGPT…     │          └───────┬──────────────────────┘   deploy hook   │
-└──────────────┘                  │                                        │
-                                  │ al publicar ───────────────────────────┘
-                           D1 (SQL) + KV
-```
+[Quick start](#quick-start) · [Schema](#define-what-can-be-edited) · [Reading content](#use-the-content-in-your-site) · [Deploy](#deploy-to-cloudflare) · [AI assistants](#edit-with-claude-or-chatgpt) · [Extensions](#extensions)
 
-## Usarlo en un sitio
+</div>
 
-Atril se instala como paquete dentro del proyecto del sitio, en una carpeta `cms/`. Esa carpeta
-solo tiene lo propio del sitio: `atril.config.ts` (qué se edita) y `wrangler.jsonc` (nombres de
-Cloudflare). El panel, la API y las migraciones vienen del paquete.
+---
 
-Requisitos: Node 22.18+ y pnpm.
+You build the website the way you like (Astro, Nuxt, Next, anything). Atril gives the owner a
+simple panel to change texts, photos and prices and hit **Publish**. No Git, no Markdown, no
+calls to you for every typo.
+
+> [!NOTE]
+> The editing panel is in **Spanish** for now. The code, API and this documentation are in English.
+
+## Features
+
+- **Schema in one file.** Describe what can be edited in `atril.config.ts`; the panel builds
+  the forms from it. No migrations when it changes.
+- **Made for non-technical people.** Plain-language errors, clear *Draft / Published / Unpublished
+  changes* states, version history with one-click restore, trash with 30-day recovery, and
+  autosave that survives a closed tab.
+- **Photos just work.** Images are resized in the browser before upload (a 10 MB phone photo
+  becomes ~300 KB), with a reusable gallery and required alt text.
+- **Edit with AI.** A built-in [MCP](https://modelcontextprotocol.io) server lets the owner
+  connect Claude or ChatGPT with OAuth. Assistants save drafts by default and can only publish
+  with explicit permission.
+- **Typed client.** `atril-cms/client` infers your content types from the schema.
+- **Static-site friendly.** Triggers a deploy hook on publish, and keeps 301s when a slug changes.
+- **Extensible.** Add custom API routes, panel pages and tables per site without forking.
+- **Cheap to run.** One Cloudflare Worker with D1 (SQLite), R2 (images) and KV. A small site fits
+  comfortably in the free plan.
+
+## Quick start
+
+Requirements: Node.js 22.18+, [pnpm](https://pnpm.io) and a free Cloudflare account.
+
+Inside your website project, create a folder for the CMS:
 
 ```sh
 mkdir cms && cd cms
 pnpm init
 pnpm add atril-cms
-pnpm atril init                                         # atril.config.ts, wrangler.jsonc, .gitignore…
-pnpm atril user --email tu@correo.cl --name "Tu nombre"   # muestra una contraseña
-pnpm dev                                                # http://localhost:8787
+pnpm atril init
 ```
 
-Si pnpm avisa de builds ignorados, aprueba `esbuild` y `workerd` (`pnpm approve-builds`).
+This creates `atril.config.ts` (what can be edited) and `wrangler.jsonc` (Cloudflare settings).
+If pnpm warns about ignored builds, run `pnpm approve-builds` and allow `esbuild` and `workerd`.
 
-| Comando | Qué hace |
+Create your user and start the panel:
+
+```sh
+pnpm atril user --email you@example.com --name "Your Name"   # prints a password
+pnpm dev                                                    # http://localhost:8787
+```
+
+## Define what can be edited
+
+Everything lives in `atril.config.ts`:
+
+```ts
+import { defineConfig, f } from 'atril-cms'
+
+export default defineConfig({
+  site: { name: 'Rojas Studio' },
+  collections: {
+    home: {
+      type: 'single', // one page
+      label: 'Portada',
+      fields: {
+        title: f.text({ label: 'Título', required: true, max: 70 }),
+        photo: f.image({ label: 'Foto principal' }),
+      },
+    },
+    services: {
+      type: 'list', // many entries, sortable by drag and drop
+      label: 'Servicios',
+      singular: 'servicio',
+      titleField: 'name',
+      fields: {
+        name: f.text({ label: 'Nombre', required: true }),
+        price: f.number({ label: 'Precio', min: 0 }),
+        details: f.richtext({ label: 'Descripción' }),
+      },
+    },
+  },
+})
+```
+
+Labels and help texts are what the editor sees in the panel, so write them in their language.
+
+### Field types
+
+| Field | Use it for | Your site receives |
+|---|---|---|
+| `f.text` | A single line | `string` |
+| `f.textarea` | Several lines | `string` |
+| `f.richtext` | Bold, headings, lists, links | sanitized HTML `string` |
+| `f.number` | Numbers and prices | `number \| null` |
+| `f.boolean` | Yes / no | `boolean` |
+| `f.date` | Dates | `"YYYY-MM-DD" \| null` |
+| `f.url` | Links | `string` |
+| `f.select` | One option from a list | the chosen option `\| null` |
+| `f.image` | Photos, with required alt text | `{ url, alt, width, height } \| null` |
+| `f.list` | Repeating groups (steps, FAQs) | array of objects |
+
+Every field accepts `required` (needed to publish) and `help` (a hint below the field).
+
+> [!WARNING]
+> Renaming a field is treated as removing it and adding a new one. The old content stays in the
+> history but disappears from the entry on the next save.
+
+## Use the content in your site
+
+Install Atril in the site too, to get the typed client:
+
+```sh
+pnpm add -D atril-cms
+```
+
+```ts
+import { createClient } from 'atril-cms/client'
+import type config from '../cms/atril.config'
+
+const cms = createClient<typeof config>({ url: 'https://cms.example.com' })
+
+const home = await cms.get('home')              // home.data.title is a string
+const services = await cms.list('services')     // in the order chosen in the panel
+const service = await cms.entry('services', 'pruning')
+```
+
+| Method | Returns |
 |---|---|
-| `atril init [nombre]` | Prepara la carpeta. El nombre (por defecto `<proyecto>-cms`) se usa para el Worker, D1 y R2. |
-| `atril dev [--port 8787]` | Panel y API en local. Migra la base local antes de partir. |
-| `atril deploy` | Compila el panel, migra D1 y publica el Worker. |
-| `atril user --email … --name … [--remote]` | Crea una persona o le cambia la contraseña. |
-| `atril seed contenido.ts [--remote]` | Carga contenido inicial, ya publicado, si la base está vacía. El archivo exporta `{ coleccion: datos }`: un objeto por página única y un arreglo por lista. Útil para pasar al panel lo que el sitio ya tenía. |
-| `atril migrate [--remote]` | Aplica las migraciones de la base. |
-| `atril wrangler …` | El wrangler que trae Atril: `atril wrangler secret put DEPLOY_HOOK_URL`, `atril wrangler tail`… |
+| `get(collection)` | The published `single` entry, or `null` |
+| `list(collection)` | Published entries of a `list` collection, in panel order |
+| `entry(collection, slug)` | One entry, or `null`. Old slugs return the entry with its current slug, so you can 301 |
+| `redirects()` | Old slugs, to generate redirects at build time |
 
-`atril` arma una carpeta `.atril/` (panel compilado, migraciones juntas): no va a git.
+Prefer plain HTTP? The public API only returns published content:
 
-**Actualizar Atril** en un sitio: `pnpm update atril-cms` y `pnpm run deploy` (con `run`: `pnpm deploy`
-es otro comando de pnpm). Las migraciones nuevas
-se aplican solas.
+```
+GET /api/content/home               → { slug, data, publishedAt, updatedAt }
+GET /api/content/services           → [{ slug, data, … }, …]
+GET /api/content/services/pruning   → one entry, or 404
+GET /api/content/_redirects         → [{ collection, from, to }, …]
+```
 
-### Extensiones: funciones propias de un sitio
+Full Astro and Nuxt examples, including redirects and draft previews, are in
+[examples/frameworks.md](https://github.com/KevinCastle/atril-cms/blob/main/examples/frameworks.md).
 
-Cuando un sitio necesita algo que no es contenido (un planificador, reservas, un cotizador), va
-en su carpeta `cms/` sin tocar Atril. Hay tres piezas, todas opcionales:
+## Deploy to Cloudflare
+
+```sh
+pnpm atril wrangler login
+pnpm atril wrangler d1 create my-site-cms           # copy the database_id into wrangler.jsonc
+pnpm atril wrangler r2 bucket create my-site-media
+pnpm atril wrangler kv namespace create OAUTH_KV    # copy the id into wrangler.jsonc
+pnpm run deploy
+pnpm atril user --email client@example.com --name "Ana" --remote
+```
+
+> [!TIP]
+> Use `pnpm run deploy`, not `pnpm deploy`: the latter is a built-in pnpm command.
+
+You can then add a custom domain such as `cms.clientsite.com` under
+*Workers → your worker → Settings → Domains & Routes*.
+
+**Static sites** (Astro, Eleventy…): create a deploy hook in your host and store it in Atril, so
+the site rebuilds every time someone publishes:
+
+```sh
+pnpm atril wrangler secret put DEPLOY_HOOK_URL
+```
+
+<details>
+<summary>All settings</summary>
+
+| Secret (`pnpm atril wrangler secret put …`) | Purpose |
+|---|---|
+| `DEPLOY_HOOK_URL` | Called with `POST` on publish, unpublish, delete and reorder. |
+| `PREVIEW_SECRET` | Lets `?preview=<secret>` return drafts. |
+| `READ_TOKEN` | Requires `Authorization: Bearer <token>` to read the public API. |
+
+In `wrangler.jsonc`, the `ALLOWED_ORIGINS` variable limits which domains can read the API from a browser.
+
+</details>
+
+## Edit with Claude or ChatGPT
+
+The site owner can ask their assistant *"change the opening hours to 9 to 6"* or *"add a pruning
+service with this text"*, and the change shows up in the panel.
+
+1. In Claude: *Customize → Connectors → Add custom connector*. In ChatGPT: the equivalent option
+   for custom connectors.
+2. Paste the address shown in the panel under *Mi cuenta* (it ends in `/mcp`).
+3. Atril opens: sign in and grant access. Publishing is a separate permission, off by default.
+
+Assistants go through the same validation and version checks as the panel, and the history shows
+who did what ("Ana via Claude"). They cannot delete content, upload photos or manage accounts.
+
+## CLI
+
+Run inside your `cms/` folder with `pnpm atril <command>`.
+
+| Command | Description |
+|---|---|
+| `init [name]` | Scaffold the CMS folder. |
+| `dev [--port 8787]` | Run the panel and API locally. |
+| `deploy` | Build the panel, migrate the database and deploy the Worker. |
+| `user --email … --name … [--password …] [--remote]` | Create a user or reset their password. |
+| `seed <file> [--remote]` | Load initial content into an empty database. |
+| `migrate [--remote]` | Apply database migrations. |
+| `wrangler …` | Run any Wrangler command with the bundled version. |
+
+Atril generates a `.atril/` folder (built panel, merged migrations). Keep it out of Git.
+
+**Updating:** `pnpm update atril-cms`, then `pnpm run deploy`. New migrations apply automatically.
+
+## Extensions
+
+When a client needs more than content (bookings, a quote builder, a planner), add it to their
+`cms/` folder without touching Atril:
 
 ```
 cms/
-  extensions/api.ts      Rutas propias, bajo /api/admin/<nombre> (exigen sesión del panel)
-  extensions/panel.ts    Páginas propias del panel y sus enlaces en el menú
-  migrations/            Tablas propias (0100_reservas.sql…), se aplican junto a las de Atril
+├── extensions/api.ts     custom routes under /api/admin/<name> (login required)
+├── extensions/panel.ts   custom panel pages and menu links
+└── migrations/           custom tables (use high numbers, e.g. 0100_bookings.sql)
 ```
 
 ```ts
 // extensions/api.ts
 import { Hono, defineApi, type AppEnv } from 'atril-cms/worker'
 
-const reservas = new Hono<AppEnv>()
-reservas.get('/', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM reservas').all()))
+const bookings = new Hono<AppEnv>()
+bookings.get('/', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM bookings').all()))
 
-export default defineApi({ admin: { reservas } })
+export default defineApi({ admin: { bookings } })
 ```
 
 ```ts
@@ -84,195 +253,86 @@ export default defineApi({ admin: { reservas } })
 import { definePanel } from 'atril-cms/admin'
 
 export default definePanel({
-  nav: [{ title: 'Trabajo', links: [{ label: 'Reservas', to: '/reservas' }] }],
-  routes: [{ path: '/reservas', component: () => import('./ReservasView.vue') }],
+  nav: [{ title: 'Trabajo', links: [{ label: 'Reservas', to: '/bookings' }] }],
+  routes: [{ path: '/bookings', component: () => import('./BookingsView.vue') }],
 })
 ```
 
-- `atril-cms/worker` trae `Hono`, `HTTPException`, `z` (zod), `id()`, `now()` y los tipos (`AppEnv`,
-  `Env`, `User`). En una ruta, `c.get('user')` es la persona con sesión y `c.env` tiene `DB` y `MEDIA`.
-- `atril-cms/admin` trae `api` (pide a `/api/admin/...` con la sesión), `toast`, `session`, `timeAgo`
-  y `uploadImage`. Las vistas usan las clases del panel (`.page`, `.card`, `.btn`, `.field`…).
-- Las vistas `.vue` necesitan `vue` y `vue-router` como dependencias de desarrollo del sitio, solo
-  para el editor (`pnpm add -D vue vue-router`); el panel usa los de Atril.
-- Las migraciones del sitio no pueden llamarse igual que las de Atril. Usa números altos.
-- Las rutas propias no se exponen a los asistentes (MCP); solo al panel.
+- `atril-cms/worker` exports `Hono`, `HTTPException`, `z` (Zod), `id()`, `now()` and the
+  `AppEnv`, `Env` and `User` types. Inside a route, `c.get('user')` is the signed-in user.
+- `atril-cms/admin` exports `api`, `toast`, `session`, `timeAgo` and `uploadImage`. Pages can use
+  the panel's CSS classes (`.page`, `.card`, `.btn`, `.field`).
+- Install `vue` and `vue-router` as dev dependencies so your editor understands `.vue` files.
+- Custom routes are only available to the panel, not to AI assistants.
 
-El CMS de [carolina-ceron](https://github.com/KevinCastle/carolina-ceron/tree/main/cms) tiene un
-planificador de jardines hecho así.
+Real-world example: a [garden planner](https://github.com/KevinCastle/carolina-ceron/tree/main/cms/extensions)
+built as an extension.
 
-### Producción
+## Security
 
-```sh
-npx wrangler login
-npx wrangler d1 create <nombre>            # copia el database_id en wrangler.jsonc
-npx wrangler r2 bucket create <nombre>-media
-npx wrangler kv namespace create OAUTH_KV  # copia el id en wrangler.jsonc (asistentes conectados)
-pnpm run deploy
-pnpm atril user --email clienta@correo.cl --name "Ana" --remote
-```
+- Passwords hashed with PBKDF2-SHA256; `HttpOnly`, `Secure`, `SameSite=Lax` session cookies, and
+  only token hashes stored.
+- Login throttling after repeated failures, and CSRF protection on the panel API.
+- Rich text sanitized server-side with an allowlist; SVG uploads rejected.
+- AI assistants connect through OAuth 2.1 with PKCE. Each one can be disconnected from the panel,
+  and idle ones are disconnected after 60 days.
 
-Opcionales, como secretos del Worker (`npx wrangler secret put NOMBRE`):
+## FAQ
 
-| Secreto | Para qué |
-|---|---|
-| `DEPLOY_HOOK_URL` | Se llama con POST al publicar, ocultar, borrar o reordenar. Para sitios estáticos. |
-| `PREVIEW_SECRET` | `GET /api/content/...?preview=<secreto>` devuelve borradores. |
-| `READ_TOKEN` | La API pública exige `Authorization: Bearer <token>`. Solo útil si el sitio lee desde el servidor. |
+<details>
+<summary><strong>Does it cost anything?</strong></summary>
 
-Y en `wrangler.jsonc`, `ALLOWED_ORIGINS` limita qué dominios pueden leer la API desde el navegador.
+For a small site, usually not: Workers, D1, R2 and KV all have free tiers that a typical
+portfolio or small business site stays well within. Check
+[Cloudflare's pricing](https://developers.cloudflare.com/workers/platform/pricing/) for the
+current limits, and set up a billing alert if your account has a payment method.
 
-Lo normal es ponerle un dominio propio (`cms.dominiodelcliente.cl`) en *Workers → Settings →
-Domains & Routes*.
+</details>
 
-## Definir qué se puede editar
+<details>
+<summary><strong>Can I use it with any framework?</strong></summary>
 
-Todo está en `atril.config.ts`. Hay dos tipos de colección:
+Yes. Atril only serves JSON. Static sites rebuild through a deploy hook; server-rendered sites
+always read the latest published content.
 
-- `single`: una sola página (portada, sobre mí, contacto).
-- `list`: varias entradas del mismo tipo (servicios, proyectos, artículos), ordenables
-  arrastrando en el panel. `titleField` da el título y el slug.
+</details>
 
-Campos disponibles:
+<details>
+<summary><strong>How do I reset a client's password?</strong></summary>
 
-| Constructor | Valor que recibe el sitio |
-|---|---|
-| `f.text({ label, max?, placeholder? })` | `string` |
-| `f.textarea({ label, max?, rows? })` | `string` (con saltos de línea) |
-| `f.richtext({ label })` | `string` HTML saneado (negrita, cursiva, títulos, listas, citas, enlaces) |
-| `f.number({ label, min?, max?, step? })` | `number \| null` |
-| `f.boolean({ label })` | `boolean` |
-| `f.date({ label })` | `"AAAA-MM-DD" \| null` |
-| `f.url({ label })` | `string` |
-| `f.select({ label, options })` | una de las opciones `\| null` (`options` acepta array o `{ valor: 'Etiqueta' }`) |
-| `f.image({ label })` | `{ url, alt, width, height, key } \| null` |
-| `f.list({ label, fields, itemLabel?, min?, max? })` | arreglo de objetos con esos campos |
+`pnpm atril user --email … --name … --remote`. Password reset by email is not built in yet.
 
-Todos aceptan `required` (obligatorio para publicar) y `help` (texto de ayuda bajo el campo).
+</details>
 
-Cambiar el esquema no requiere migraciones: al guardar, cada entrada se ajusta a la forma nueva
-(los campos nuevos aparecen vacíos y los eliminados se descartan). Ojo con **renombrar** un campo:
-para Atril es eliminar uno y crear otro, así que ese contenido se pierde al siguiente guardado
-(sigue en el historial).
+<details>
+<summary><strong>Is the panel available in English?</strong></summary>
 
-## Leer el contenido desde el sitio
+Not yet. It is written in Spanish for now.
 
-API pública, solo lo publicado:
+</details>
 
-```
-GET /api/content/portada              → { slug, data, publishedAt, updatedAt }
-GET /api/content/servicios            → [ { slug, data, … }, … ]   (en el orden del panel)
-GET /api/content/servicios/riego      → { slug, data, … }  ó 404
-GET /api/content/servicios/viejo      → 301 a la dirección actual, si el slug cambió tras publicar
-GET /api/content/_redirects           → [ { collection, from, to }, … ]   (para generar 301 en el sitio)
-```
+## Roadmap
 
-O con el cliente tipado (`atril-cms/client`), que infiere los tipos del esquema. El sitio necesita
-`atril-cms` entre sus dependencias de desarrollo (`pnpm add -D atril-cms`):
+- Password reset by email
+- Draft preview button in the panel
+- Cleanup of unused images
+- English panel
 
-```ts
-import type config from '../cms/atril.config'
-import { createClient } from 'atril-cms/client'
-
-const cms = createClient<typeof config>({ url: 'https://cms.misitio.cl' })
-const portada = await cms.get('portada')       // portada.data.titulo: string
-const servicios = await cms.list('servicios')  // servicios[0].data.precio: number | null
-```
-
-Ejemplos con Astro y Nuxt en [`examples/astro.md`](examples/astro.md).
-
-## Lo que ve la persona editora
-
-- Inicio con las páginas y secciones, y un aviso si hay cambios sin publicar.
-- Formularios con contador de caracteres, ayuda por campo y errores en lenguaje simple.
-- Estados claros: *Borrador · no visible*, *Publicado*, *Cambios sin publicar*.
-- Las fotos se achican en el navegador antes de subirlas (máx. 2400 px, WebP), así que una foto
-  de 10 MB del celular queda en ~300 KB. Galería para reutilizar imágenes. Pide describir cada
-  imagen (texto alternativo) antes de publicar. En las galerías se eligen varias fotos a la vez.
-- Historial que muestra qué cambió en cada versión, con "Volver a esta".
-- Papelera: lo eliminado se recupera durante 30 días.
-- Aviso al salir con cambios sin guardar; `Ctrl/Cmd + S` guarda. Lo no guardado queda copiado en
-  el navegador, así que una sesión vencida o una pestaña cerrada no lo pierden.
-- Funciona en el celular (barra fija de Guardar / Publicar).
-- En *Mi cuenta*, los asistentes conectados (Claude, ChatGPT) y cómo conectar uno.
-
-## Editar con un asistente (Claude, ChatGPT)
-
-La persona puede pedirle a su asistente cosas como *"cambia el horario de atención a 9 a 18 h"*
-o *"agrega un servicio de poda con este texto"*. Atril expone un servidor MCP en `/mcp`, protegido
-con OAuth: no hay tokens que copiar ni claves de API, sirve con una cuenta normal de Claude o
-de ChatGPT, y una vez conectado funciona desde el teléfono.
-
-1. En la web de Claude: *Personalizar → Conectores → Agregar conector personalizado*. En ChatGPT:
-   *Plugins → agregar uno propio* (puede requerir activar el modo desarrollador según el plan).
-2. Dirección: `https://cms.dominiodelcliente.cl/mcp` (está en *Mi cuenta*, con botón Copiar).
-3. Se abre la pantalla de Atril: entra con su correo y contraseña y da el permiso. Por defecto el
-   asistente **solo guarda borradores**; publicar es una casilla aparte, desmarcada.
-
-Herramientas: `describe_site` (secciones y campos), `list_entries`, `get_entry`, `create_entry`,
-`save_draft` (cambia solo los campos indicados), `publish` (solo con permiso) y `list_images`.
-Pasan por las mismas reglas que el panel: validación, control de versión e historial, donde queda
-"Ana vía Claude". No puede eliminar, subir fotos ni tocar cuentas.
-
-## Seguridad
-
-- Contraseñas con PBKDF2-SHA256 (100.000 iteraciones). Sesiones en cookie `HttpOnly`, `Secure`,
-  `SameSite=Lax`; en la base solo se guarda el hash del token.
-- 8 intentos fallidos por correo en 15 minutos bloquean el inicio de sesión ese rato.
-- La API del panel rechaza peticiones de otro origen (CSRF).
-- El HTML del texto enriquecido se sanea en el servidor con una lista blanca de etiquetas.
-- Solo se aceptan imágenes JPG, PNG, WebP, AVIF y GIF (no SVG, que puede llevar scripts).
-- Cambiar la contraseña cierra las otras sesiones y desconecta los asistentes.
-- Asistentes: OAuth 2.1 con PKCE (`@cloudflare/workers-oauth-provider`); en KV solo se guardan
-  hashes de los tokens. La pantalla de permiso muestra a dónde va el acceso, no se puede incrustar
-  en otra página y advierte cuando el cliente corre en el computador. Cada asistente se puede
-  desconectar desde *Mi cuenta*; si no se usa en 60 días, se desconecta solo.
-
-## Limitaciones conocidas y siguientes pasos
-
-- **Recuperar contraseña**: hoy la reseteas tú con `pnpm atril user ... --remote`. Siguiente
-  paso natural: enlace mágico por correo (Resend, o Cloudflare Email Workers).
-- **Reordenar dispara un rebuild por clic** en sitios estáticos. Si molesta, se agrupan con una
-  Queue o un Durable Object con alarma.
-- **Archivos huérfanos**: las imágenes que nadie usa quedan en R2. Se puede agregar una limpieza.
-- **Vista previa en vivo** dentro del panel: hoy existe `?preview=`, falta un botón que abra el
-  sitio en modo borrador.
-- **Asistentes y fotos**: hoy un asistente usa las fotos ya subidas, no puede subir nuevas.
-
-## Desarrollar Atril
+## Contributing
 
 ```sh
+git clone https://github.com/KevinCastle/atril-cms && cd atril-cms
 pnpm install
 cp .dev.vars.example .dev.vars
-pnpm user:create --email tu@correo.cl --name "Tu nombre"
-pnpm dev                       # usa el atril.config.ts de ejemplo de este repo
+pnpm user:create --email you@example.com --name "Your Name"
+pnpm dev
 ```
 
-Para el panel con recarga en caliente: `pnpm dev` en una terminal y `pnpm dev:admin` en otra
-(http://localhost:5173, reenvía la API al Worker). Para probar un cambio en un sitio antes de
-publicarlo: `pnpm pack` y `pnpm add /ruta/atril-x.y.z.tgz` en su carpeta `cms/`.
+To try a change in a real site, run `pnpm pack` here and `pnpm add /path/to/atril-cms-x.y.z.tgz`
+in the site's `cms/` folder.
 
-Publicar una versión: sube `version` en `package.json`, commit, `git tag vX.Y.Z`, push con
-`--tags` y `npm publish`. Los sitios la toman con `pnpm update atril-cms`.
+Pushing a `vX.Y.Z` tag that matches `package.json` makes GitHub Actions stage the release on npm, where a maintainer approves it.
 
-```
-bin/atril.mjs            CLI (init, dev, deploy, user, seed, migrate)
-atril.config.ts          Esquema de ejemplo (en un sitio, el suyo)
-migrations/              Esquema de D1
-src/shared/              Tipos del esquema (export "atril-cms"), validación, contraseñas
-src/worker/              API (Hono): panel, pública, medios, sesiones, MCP y OAuth
-src/worker/sdk.ts        Lo que usan las extensiones de la API (export "atril-cms/worker")
-src/admin/               Panel (Vue 3 + Tiptap); cada sitio lo compila en .atril/admin
-src/admin/sdk.ts         Lo que usan las extensiones del panel (export "atril-cms/admin")
-src/client/              Cliente para el sitio, sin dependencias (export "atril-cms/client")
-```
+## License
 
-## Basado en
-
-- [Hollware](https://github.com/hollware/hollware): el esquema que valida cada escritura, los
-  errores que impiden publicar pero no guardar, el historial restaurable y el control de versión
-  para no pisar trabajo ajeno.
-
-## Licencia
-
-MIT. Ver [LICENSE](LICENSE).
+[MIT](LICENSE) © Kevin Castillo
