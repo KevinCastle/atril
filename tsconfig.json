@@ -12,7 +12,12 @@
     "skipLibCheck": true,
     "jsx": "preserve",
     "isolatedModules": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "atril-site-config": ["./atril.config.ts"],
+      "atril-site-api": ["./src/worker/no-extensions.ts"],
+      "atril-site-panel": ["./src/admin/no-extensions.ts"]
+    }
   },
-  "include": ["src/**/*", "atril.config.ts", "scripts/**/*", "vite.config.ts"]
+  "include": ["src/**/*", "atril.config.ts", "vite.config.ts"]
 }

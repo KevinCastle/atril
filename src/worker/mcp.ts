@@ -6,7 +6,7 @@
 import type { OAuthResourceContext } from '@cloudflare/workers-oauth-provider'
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import config from '../../atril.config.ts'
+import config from 'atril-site-config'
 import type { Collection, Field, Fields } from '../shared/config.ts'
 import { optionValues } from '../shared/validate.ts'
 import {

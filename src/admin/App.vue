@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import extensions from 'atril-site-panel'
 import { api } from './api.ts'
 import { clearSession, session, toasts } from './store.ts'
 
@@ -53,6 +54,19 @@ async function logout() {
           :class="{ active: route.params.collection === name }"
         >
           {{ c.label }}
+        </RouterLink>
+      </div>
+
+      <div v-for="g in extensions.nav ?? []" :key="g.title" class="nav-group">
+        <p class="nav-title">{{ g.title }}</p>
+        <RouterLink
+          v-for="l in g.links"
+          :key="l.to"
+          :to="l.to"
+          class="nav-link"
+          :class="{ active: route.path === l.to || route.path.startsWith(`${l.to}/`) }"
+        >
+          {{ l.label }}
         </RouterLink>
       </div>
 

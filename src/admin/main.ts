@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
+import extensions from 'atril-site-panel'
 import App from './App.vue'
 import { setUnauthorizedHandler } from './api.ts'
 import { clearSession, loadSession, session, toast } from './store.ts'
@@ -13,6 +14,8 @@ const router = createRouter({
     { path: '/cuenta', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/c/:collection', name: 'collection', component: () => import('./views/CollectionView.vue') },
     { path: '/c/:collection/:id', name: 'entry', component: () => import('./views/EntryView.vue') },
+    // Páginas propias del sitio (extensions/panel.ts).
+    ...(extensions.routes ?? []),
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

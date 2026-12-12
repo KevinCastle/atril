@@ -1,36 +1,60 @@
 {
   "name": "atril",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite build && concurrently -k \"vite build --watch\" \"wrangler dev\"",
     "dev:admin": "vite",
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
-    "db:migrate:local": "wrangler d1 migrations apply atril --local",
-    "db:migrate": "wrangler d1 migrations apply atril --remote",
-    "user:create": "node scripts/create-user.ts",
-    "deploy": "vite build && wrangler d1 migrations apply atril --remote && wrangler deploy"
+    "db:migrate:local": "node bin/atril.mjs migrate",
+    "db:migrate": "node bin/atril.mjs migrate --remote",
+    "user:create": "node bin/atril.mjs user",
+    "deploy": "node bin/atril.mjs deploy"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
+    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/vue-3": "^3.35.2",
+    "@vitejs/plugin-vue": "^6.1.1",
     "hono": "^5.0.0",
+    "jiti": "^2.7.0",
+    "vite": "^8.4.1",
+    "vue": "^3.5.47",
+    "vue-router": "^5.6.1",
+    "wrangler": "^4.171.1",
     "xss": "^1.0.17",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
-    "@tiptap/starter-kit": "^3.35.2",
-    "@tiptap/vue-3": "^3.35.2",
-    "@vitejs/plugin-vue": "^6.1.1",
     "concurrently": "^10.1.0",
     "typescript": "^5.9.3",
-    "vite": "^8.4.1",
-    "vue": "^3.5.47",
-    "vue-router": "^5.6.1",
-    "vue-tsc": "^3.4.1",
-    "wrangler": "^4.171.1"
-  }
+    "vue-tsc": "^3.4.1"
+  },
+  "description": "CMS headless mínimo para sitios a medida, sobre Cloudflare (Worker + D1 + R2).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KevinCastle/atril.git"
+  },
+  "bin": {
+    "atril": "bin/atril.mjs"
+  },
+  "exports": {
+    ".": "./src/shared/config.ts",
+    "./client": "./src/client/index.ts",
+    "./worker": "./src/worker/sdk.ts",
+    "./admin": "./src/admin/sdk.ts",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "files": [
+    "bin",
+    "src",
+    "migrations",
+    "README.md"
+  ]
 }

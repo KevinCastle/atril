@@ -5,8 +5,13 @@
   "compatibility_date": "2026-12-01",
   // Impide que la verificación de asistentes (Client ID Metadata Documents) llegue a redes internas.
   "compatibility_flags": ["global_fetch_strictly_public"],
+  // El esquema y las extensiones del sitio. En un sitio los arma el comando `atril` (ver bin/atril.mjs).
+  "alias": {
+    "atril-site-config": "./atril.config.ts",
+    "atril-site-api": "./src/worker/no-extensions.ts"
+  },
   "assets": {
-    "directory": "dist/admin",
+    "directory": ".atril/admin",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/media/*", "/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/*"]

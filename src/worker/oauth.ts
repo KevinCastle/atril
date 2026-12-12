@@ -11,7 +11,7 @@ import {
 } from '@cloudflare/workers-oauth-provider'
 import { Hono, type Context } from 'hono'
 import { csrf } from 'hono/csrf'
-import config from '../../atril.config.ts'
+import config from 'atril-site-config'
 import { verifyPassword } from '../shared/password.ts'
 import { recordFailure, sessionUser, startSession, tooManyFailures } from './auth.ts'
 import type { AppEnv, Env } from './types.ts'

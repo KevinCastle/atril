@@ -22,30 +22,94 @@ chico entra holgado en el plan gratuito.
                            D1 (SQL) + KV
 ```
 
-## Puesta en marcha (local)
+## Usarlo en un sitio
+
+Atril se instala como paquete dentro del proyecto del sitio, en una carpeta `cms/`. Esa carpeta
+solo tiene lo propio del sitio: `atril.config.ts` (qué se edita) y `wrangler.jsonc` (nombres de
+Cloudflare). El panel, la API y las migraciones vienen del paquete.
 
 Requisitos: Node 22.18+ y pnpm.
 
 ```sh
-pnpm install
-cp .dev.vars.example .dev.vars
-pnpm db:migrate:local
-pnpm user:create --email tu@correo.cl --name "Tu nombre"   # muestra una contraseña
-pnpm dev                                                     # http://localhost:8787
+mkdir cms && cd cms
+pnpm init
+pnpm add github:KevinCastle/atril#semver:^0.1.0
+pnpm atril init                                         # atril.config.ts, wrangler.jsonc, .gitignore…
+pnpm atril user --email tu@correo.cl --name "Tu nombre"   # muestra una contraseña
+pnpm dev                                                # http://localhost:8787
 ```
 
-Para trabajar en el panel con recarga en caliente: `pnpm dev` en una terminal y `pnpm dev:admin`
-en otra (http://localhost:5173, reenvía la API al Worker).
+Si pnpm avisa de builds ignorados, aprueba `esbuild` y `workerd` (`pnpm approve-builds`).
 
-## Despliegue en Cloudflare
+| Comando | Qué hace |
+|---|---|
+| `atril init [nombre]` | Prepara la carpeta. El nombre (por defecto `<proyecto>-cms`) se usa para el Worker, D1 y R2. |
+| `atril dev [--port 8787]` | Panel y API en local. Migra la base local antes de partir. |
+| `atril deploy` | Compila el panel, migra D1 y publica el Worker. |
+| `atril user --email … --name … [--remote]` | Crea una persona o le cambia la contraseña. |
+| `atril seed contenido.ts [--remote]` | Carga contenido inicial, ya publicado, si la base está vacía. El archivo exporta `{ coleccion: datos }`: un objeto por página única y un arreglo por lista. Útil para pasar al panel lo que el sitio ya tenía. |
+| `atril migrate [--remote]` | Aplica las migraciones de la base. |
+| `atril wrangler …` | El wrangler que trae Atril: `atril wrangler secret put DEPLOY_HOOK_URL`, `atril wrangler tail`… |
+
+`atril` arma una carpeta `.atril/` (panel compilado, migraciones juntas): no va a git.
+
+**Actualizar Atril** en un sitio: `pnpm update atril` y `pnpm run deploy` (con `run`: `pnpm deploy`
+es otro comando de pnpm). Las migraciones nuevas
+se aplican solas.
+
+### Extensiones: funciones propias de un sitio
+
+Cuando un sitio necesita algo que no es contenido (un planificador, reservas, un cotizador), va
+en su carpeta `cms/` sin tocar Atril. Hay tres piezas, todas opcionales:
+
+```
+cms/
+  extensions/api.ts      Rutas propias, bajo /api/admin/<nombre> (exigen sesión del panel)
+  extensions/panel.ts    Páginas propias del panel y sus enlaces en el menú
+  migrations/            Tablas propias (0100_reservas.sql…), se aplican junto a las de Atril
+```
+
+```ts
+// extensions/api.ts
+import { Hono, defineApi, type AppEnv } from 'atril/worker'
+
+const reservas = new Hono<AppEnv>()
+reservas.get('/', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM reservas').all()))
+
+export default defineApi({ admin: { reservas } })
+```
+
+```ts
+// extensions/panel.ts
+import { definePanel } from 'atril/admin'
+
+export default definePanel({
+  nav: [{ title: 'Trabajo', links: [{ label: 'Reservas', to: '/reservas' }] }],
+  routes: [{ path: '/reservas', component: () => import('./ReservasView.vue') }],
+})
+```
+
+- `atril/worker` trae `Hono`, `HTTPException`, `z` (zod), `id()`, `now()` y los tipos (`AppEnv`,
+  `Env`, `User`). En una ruta, `c.get('user')` es la persona con sesión y `c.env` tiene `DB` y `MEDIA`.
+- `atril/admin` trae `api` (pide a `/api/admin/...` con la sesión), `toast`, `session`, `timeAgo`
+  y `uploadImage`. Las vistas usan las clases del panel (`.page`, `.card`, `.btn`, `.field`…).
+- Las vistas `.vue` necesitan `vue` y `vue-router` como dependencias de desarrollo del sitio, solo
+  para el editor (`pnpm add -D vue vue-router`); el panel usa los de Atril.
+- Las migraciones del sitio no pueden llamarse igual que las de Atril. Usa números altos.
+- Las rutas propias no se exponen a los asistentes (MCP); solo al panel.
+
+El CMS de [carolina-ceron](https://github.com/KevinCastle/carolina-ceron/tree/main/cms) tiene un
+planificador de jardines hecho así.
+
+### Producción
 
 ```sh
 npx wrangler login
-npx wrangler d1 create atril            # copia el database_id en wrangler.jsonc
-npx wrangler r2 bucket create atril-media
-npx wrangler kv namespace create OAUTH_KV # copia el id en wrangler.jsonc (asistentes conectados)
-pnpm run deploy                           # compila el panel, migra D1 y publica el Worker
-pnpm user:create --email clienta@correo.cl --name "Ana" --remote
+npx wrangler d1 create <nombre>            # copia el database_id en wrangler.jsonc
+npx wrangler r2 bucket create <nombre>-media
+npx wrangler kv namespace create OAUTH_KV  # copia el id en wrangler.jsonc (asistentes conectados)
+pnpm run deploy
+pnpm atril user --email clienta@correo.cl --name "Ana" --remote
 ```
 
 Opcionales, como secretos del Worker (`npx wrangler secret put NOMBRE`):
@@ -103,11 +167,12 @@ GET /api/content/servicios/viejo      → 301 a la dirección actual, si el slug
 GET /api/content/_redirects           → [ { collection, from, to }, … ]   (para generar 301 en el sitio)
 ```
 
-O con el cliente tipado (`src/client`), que infiere los tipos del esquema:
+O con el cliente tipado (`atril/client`), que infiere los tipos del esquema. El sitio necesita
+`atril` entre sus dependencias de desarrollo (`pnpm add -D github:KevinCastle/atril#semver:^0.1.0`):
 
 ```ts
-import type config from './atril.config'
-import { createClient } from './client'
+import type config from '../cms/atril.config'
+import { createClient } from 'atril/client'
 
 const cms = createClient<typeof config>({ url: 'https://cms.misitio.cl' })
 const portada = await cms.get('portada')       // portada.data.titulo: string
@@ -165,7 +230,7 @@ Pasan por las mismas reglas que el panel: validación, control de versión e his
 
 ## Limitaciones conocidas y siguientes pasos
 
-- **Recuperar contraseña**: hoy la reseteas tú con `pnpm user:create ... --remote`. Siguiente
+- **Recuperar contraseña**: hoy la reseteas tú con `pnpm atril user ... --remote`. Siguiente
   paso natural: enlace mágico por correo (Resend, o Cloudflare Email Workers).
 - **Reordenar dispara un rebuild por clic** en sitios estáticos. Si molesta, se agrupan con una
   Queue o un Durable Object con alarma.
@@ -174,16 +239,32 @@ Pasan por las mismas reglas que el panel: validación, control de versión e his
   sitio en modo borrador.
 - **Asistentes y fotos**: hoy un asistente usa las fotos ya subidas, no puede subir nuevas.
 
-## Estructura
+## Desarrollar Atril
+
+```sh
+pnpm install
+cp .dev.vars.example .dev.vars
+pnpm user:create --email tu@correo.cl --name "Tu nombre"
+pnpm dev                       # usa el atril.config.ts de ejemplo de este repo
+```
+
+Para el panel con recarga en caliente: `pnpm dev` en una terminal y `pnpm dev:admin` en otra
+(http://localhost:5173, reenvía la API al Worker). Para probar un cambio en un sitio antes de
+publicarlo: `pnpm pack` y `pnpm add /ruta/atril-x.y.z.tgz` en su carpeta `cms/`.
+
+Publicar una versión: sube `version` en `package.json`, commit, `git tag vX.Y.Z` y push con
+`--tags`. Los sitios la toman con `pnpm update atril`.
 
 ```
-atril.config.ts          Esquema del sitio (lo único que cambia entre clientes)
+bin/atril.mjs            CLI (init, dev, deploy, user, seed, migrate)
+atril.config.ts          Esquema de ejemplo (en un sitio, el suyo)
 migrations/              Esquema de D1
-src/shared/              Tipos del esquema, validación, hash de contraseñas
+src/shared/              Tipos del esquema (export "atril"), validación, contraseñas
 src/worker/              API (Hono): panel, pública, medios, sesiones, MCP y OAuth
-src/admin/               Panel (Vue 3 + Tiptap), se sirve como assets del Worker
-src/client/              Cliente para el sitio, sin dependencias
-scripts/create-user.ts   Crear usuarios / resetear contraseñas
+src/worker/sdk.ts        Lo que usan las extensiones de la API (export "atril/worker")
+src/admin/               Panel (Vue 3 + Tiptap); cada sitio lo compila en .atril/admin
+src/admin/sdk.ts         Lo que usan las extensiones del panel (export "atril/admin")
+src/client/              Cliente para el sitio, sin dependencias (export "atril/client")
 ```
 
 ## Basado en

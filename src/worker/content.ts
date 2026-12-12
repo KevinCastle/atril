@@ -2,26 +2,16 @@
  * Operaciones de contenido. Las usan la API del panel y el endpoint MCP, para que un asistente
  * pase exactamente por las mismas reglas que una persona: validación, versiones e historial.
  */
-import { FilterXSS } from 'xss'
-import config from '../../atril.config.ts'
+import config from 'atril-site-config'
 import { TRASH_DAYS, type Collection } from '../shared/config.ts'
 import { emptyData, normalize, slugify, validate } from '../shared/validate.ts'
+import { sanitizeHtml } from './sanitize.ts'
 import type { EntryRow, Env } from './types.ts'
 
 export const SINGLE_SLUG = '_'
 const MAX_REVISIONS = 50
 
-// HTML permitido en los campos de texto enriquecido.
-const sanitizer = new FilterXSS({
-  whiteList: {
-    p: [], br: [], hr: [], strong: [], b: [], em: [], i: [], u: [], s: [],
-    h2: [], h3: [], h4: [], ul: [], ol: [], li: [], blockquote: [], code: [], pre: [],
-    a: ['href', 'target', 'rel'],
-  },
-  stripIgnoreTag: true,
-  stripIgnoreTagBody: ['script', 'style'],
-})
-export const sanitizeHtml = (html: string) => sanitizer.process(html)
+export { sanitizeHtml }
 
 const collections: Record<string, Collection> = config.collections
 export const collectionOf = (name: string): Collection | undefined =>

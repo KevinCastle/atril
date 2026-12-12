@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono'
 import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
-import config from '../../atril.config.ts'
+import config from 'atril-site-config'
+import extensions from 'atril-site-api'
 import { MIN_PASSWORD_LENGTH, hashPassword, verifyPassword } from '../shared/password.ts'
 import { slugify } from '../shared/validate.ts'
 import {
@@ -428,6 +429,13 @@ admin.post('/media', async (c) => {
 })
 
 admin.get('/media', async (c) => c.json({ media: await listMedia(c.env.DB) }))
+
+// --- Extensiones del sitio (extensions/api.ts) ---------------------------------
+// Van después de las rutas de Atril: si un nombre choca, gana Atril.
+for (const [name, routes] of Object.entries(extensions.admin ?? {})) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Error(`Nombre de extensión inválido: "${name}"`)
+  admin.route(`/${name}`, routes)
+}
 
 app.route('/api/admin', admin)
 app.route('/authorize', authorize)
